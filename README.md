@@ -55,3 +55,14 @@ Payments and credit top-ups are intentionally **disabled**. The `orders` and `cr
 6. Review the pull request and explicitly approve merge/deployment.
 
 No deployment is performed by these checks.
+
+
+## Existing D1 database: read-only preflight
+
+Before applying migrations to an existing database, run:
+
+```bash
+npx wrangler d1 execute contentpilot-db --remote --file=./scripts/preflight-existing-d1.sql
+```
+
+This file only reads schema metadata and foreign-key consistency. Review the output and back up the database before planning changes. Never apply the baseline migration to a populated database without compatibility review.
