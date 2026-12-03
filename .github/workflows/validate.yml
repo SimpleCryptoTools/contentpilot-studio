@@ -2,7 +2,7 @@ name: Validate ContentPilot
 
 on:
   push:
-    branches: [main]
+    branches: [main, "quality/**"]
   pull_request:
     branches: [main]
 
