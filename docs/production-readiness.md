@@ -8,15 +8,17 @@ This document separates checks that can be performed in GitHub Actions from chec
 - Static checks for the frontend, Worker routes, bindings, and payment-disabled safeguard.
 - HTTP smoke tests for CORS preflight, POST-only behavior, malformed JSON, missing bindings, unauthenticated account/generation routes, logout, and unsupported content formats.
 - Baseline D1 schema presence and key quota constraints.
+- SQLite migration smoke tests for the incremental reservation schema: free-quota cap, one-time refund, committed-state guard, credit debit, and one-time credit restoration. These exercise SQLite triggers locally in CI, not a live Cloudflare D1 binding.
 
 ## Must be tested against a non-production Cloudflare environment
 
 - Compare the live D1 schema with `migrations/0001_initial_schema.sql`; do not run the baseline migration against a populated database without a backup and explicit review.
+- Review and apply `migrations/0002_idempotent_generation_reservations.sql` to the non-production D1 database before deploying this Worker revision.
 - Register two accounts with different emails; verify duplicate registration handling.
 - Verify password mismatch, disabled-account behavior, rate-limit windows, and session expiry.
 - Verify logout invalidates only the submitted session.
 - Make concurrent generation requests at the free-quota boundary and confirm there is no overspend.
-- Force Workers AI failures after reservation and verify the quota/credit refund and ledger entries exactly once.
+- Force Workers AI failures after reservation and verify the quota/credit refund and ledger entries exactly once, including duplicate refund attempts.
 - Verify text and image model output shapes, size limits, timeout behavior, and error messages.
 - Confirm D1 indexes and foreign-key behavior with real queries.
 
