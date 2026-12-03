@@ -1998,7 +1998,7 @@
 
   const DRAFTS_KEY = "contentpilot-saved-drafts-v1";
   function readSavedDrafts() {
-    try { const value = JSON.parse(localStorage.getItem(DRAFTS_KEY) || "[]"); return Array.isArray(value) ? value.filter(x => x && typeof x.id === "string" && typeof x.text === "string").slice(0,30) : []; } catch (_) { return []; }
+    try { const value = JSON.parse(localStorage.getItem(DRAFTS_KEY) || "[]"); return Array.isArray(value) ? value.filter(x => x && typeof x.id === "string" && x.id.length > 0 && typeof x.topic === "string" && typeof x.kind === "string" && (x.outputLanguage == null || typeof x.outputLanguage === "string") && typeof x.text === "string").slice(0,30) : []; } catch (_) { return []; }
   }
   function renderSavedDrafts() {
     const list = $("savedDraftsList"); list.replaceChildren();
@@ -2025,13 +2025,18 @@
   function readCalendarEntries() {
     try {
       const items = JSON.parse(localStorage.getItem(CALENDAR_KEY) || "[]");
-      return Array.isArray(items) ? items.filter(item =>
-        item && typeof item.id === "string" &&
-        typeof item.topic === "string" &&
-        /^\d{4}-\d{2}-\d{2}$/.test(item.date) &&
-        typeof item.platform === "string" &&
-        typeof item.kind === "string"
-      ).slice(0, 100) : [];
+      return Array.isArray(items) ? items.filter(item => {
+        if (!item || typeof item.id !== "string" || !item.id ||
+            typeof item.topic !== "string" || typeof item.date !== "string" ||
+            !/^\d{4}-\d{2}-\d{2}$/.test(item.date) ||
+            typeof item.platform !== "string" || typeof item.kind !== "string" ||
+            (item.notes != null && typeof item.notes !== "string") ||
+            (item.done != null && typeof item.done !== "boolean")) return false;
+        const [year, month, day] = item.date.split("-").map(Number);
+        const parsed = new Date(Date.UTC(year, month - 1, day));
+        return parsed.getUTCFullYear() === year &&
+          parsed.getUTCMonth() === month - 1 && parsed.getUTCDate() === day;
+      }).slice(0, 100) : [];
     } catch (_) { return []; }
   }
   function renderContentCalendar() {
