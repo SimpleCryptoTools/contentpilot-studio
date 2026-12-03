@@ -38,7 +38,7 @@ test("reports missing Cloudflare bindings safely", async () => {
     }),
     {}
   );
-  assert.equal(response.status, 500);
+  assert.equal(response.status, 503);
   const body = await response.json();
   assert.match(body.error, /دیتابیس|هوش مصنوعی/);
 });
