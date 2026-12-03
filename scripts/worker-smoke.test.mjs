@@ -73,3 +73,40 @@ for (const action of ["me", "text", "image"]) {
     assert.match(body.error, /وارد حساب/);
   });
 }
+
+
+test("logout remains available when the AI binding is absent", async () => {
+  const response = await worker.fetch(
+    new Request("https://worker.test/api", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "logout" })
+    }),
+    { DB: {} }
+  );
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), { ok: true });
+});
+
+test("account authentication is not blocked by a missing AI binding", async () => {
+  const db = {
+    prepare() {
+      return {
+        bind() { return this; },
+        async first() { return null; }
+      };
+    }
+  };
+  const response = await worker.fetch(
+    new Request("https://worker.test/api", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: "Bearer " + "a".repeat(64)
+      },
+      body: JSON.stringify({ action: "me" })
+    }),
+    { DB: db }
+  );
+  assert.equal(response.status, 401);
+});
