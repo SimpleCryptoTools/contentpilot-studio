@@ -4,11 +4,8 @@
  *   AI  -> Workers AI
  *   DB  -> D1 database (contentpilot-db)
  *
- * Expected D1 tables (already created by the user):
- *   users, sessions, wallets, orders, credit_ledger, usage_daily
- *
- * The auth_rate_limits table is created automatically on the first
- * register/login request.
+ * Expected D1 schema: migrations/0001_initial_schema.sql
+ * The auth_rate_limits table is also created lazily for older databases.
  *
  * Security notes:
  * - Text/image generation requires a valid session.
