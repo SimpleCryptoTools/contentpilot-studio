@@ -21,3 +21,5 @@ jobs:
           node-version: 22
       - name: Run static quality checks
         run: node scripts/quality-check.mjs
+      - name: Run Worker HTTP smoke tests
+        run: node --test scripts/worker-smoke.test.mjs
