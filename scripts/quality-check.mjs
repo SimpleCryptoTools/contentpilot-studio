@@ -28,6 +28,13 @@ assert.match(preflight, /PRAGMA foreign_key_check/i);
 const preflightSql = preflight.replace(/^--.*$/gm, "");
 assert.ok(!/(CREATE|ALTER|INSERT|UPDATE|DELETE|DROP)/i.test(preflightSql), "D1 preflight must remain read-only");
 console.log("✓ existing-D1 preflight is metadata-only and read-only");
+const staleReservations = readFileSync("scripts/inspect-stale-reservations.sql", "utf8");
+const staleSql = staleReservations.replace(/^--.*$/gm, "");
+assert.match(staleSql, /FROM generation_reservations/i);
+assert.match(staleSql, /status\s*=\s*'reserved'/i);
+assert.match(staleSql, /created_at\s*<\s*unixepoch\(\)\s*-\s*900/i);
+assert.ok(!/(CREATE|ALTER|INSERT|UPDATE|DELETE|DROP)/i.test(staleSql), "Stale reservation inspection must remain read-only");
+console.log("✓ stale reservation diagnostic is read-only");
 const scripts = [...html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi)].filter(m => !/application\/ld\+json/i.test(m[1])).map(m => m[2]).filter(s => s.trim());
 for (let i = 0; i < scripts.length; i++) { const file = ".quality-inline-" + i + ".js"; writeFileSync(file, scripts[i]); const result = spawnSync(process.execPath, ["--check", file], { encoding: "utf8" }); unlinkSync(file); assert.equal(result.status, 0, result.stderr || "Frontend inline JavaScript syntax failed"); }
 console.log("✓ frontend JavaScript syntax (" + scripts.length + " inline script block(s))");
