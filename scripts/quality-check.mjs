@@ -23,9 +23,10 @@ for (const trigger of ["generation_reservation_free_insert", "generation_reserva
 console.log("✓ idempotent reservation state transitions and accounting triggers");
 const preflight = readFileSync("scripts/preflight-existing-d1.sql", "utf8");
 assert.match(preflight, /sqlite_master/);
-assert.match(preflight, /PRAGMA table_info\\(users\\)/i);
+assert.ok(preflight.includes("PRAGMA table_info(users)"), "Missing users table inspection");
 assert.match(preflight, /PRAGMA foreign_key_check/i);
-assert.doesNotMatch(preflight, /\\b(CREATE|ALTER|INSERT|UPDATE|DELETE|DROP)\\b/i, "D1 preflight must remain read-only");
+const preflightSql = preflight.replace(/^--.*$/gm, "");
+assert.ok(!/(CREATE|ALTER|INSERT|UPDATE|DELETE|DROP)/i.test(preflightSql), "D1 preflight must remain read-only");
 console.log("✓ existing-D1 preflight is metadata-only and read-only");
 const scripts = [...html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi)].filter(m => !/application\/ld\+json/i.test(m[1])).map(m => m[2]).filter(s => s.trim());
 for (let i = 0; i < scripts.length; i++) { const file = ".quality-inline-" + i + ".js"; writeFileSync(file, scripts[i]); const result = spawnSync(process.execPath, ["--check", file], { encoding: "utf8" }); unlinkSync(file); assert.equal(result.status, 0, result.stderr || "Frontend inline JavaScript syntax failed"); }
