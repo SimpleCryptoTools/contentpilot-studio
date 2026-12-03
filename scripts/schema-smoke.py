@@ -178,3 +178,26 @@ except sqlite3.IntegrityError:
     pass
 
 print("✓ auth/accounting constraints: FK integrity, case-insensitive email, non-negative wallets, expiry predicate, unique provider reference, immutable reservations")
+
+
+# Re-applying both migration files must be safe and must not duplicate schema objects.
+db.executescript((root / "migrations/0001_initial_schema.sql").read_text())
+db.executescript((root / "migrations/0002_idempotent_generation_reservations.sql").read_text())
+assert db.execute(
+    "SELECT COUNT(*) FROM generation_reservations WHERE id='free-1'"
+).fetchone() == (1,)
+assert db.execute(
+    "SELECT COUNT(*) FROM sqlite_master WHERE type='trigger' AND name LIKE 'generation_reservation_%'"
+).fetchone() == (3,)
+
+# The existing-database preflight must remain read-only.
+preflight = (root / "scripts/preflight-existing-d1.sql").read_text()
+import re
+write_statements = re.findall(
+    r"\\b(CREATE|ALTER|INSERT|UPDATE|DELETE|DROP|REPLACE)\\b",
+    preflight,
+    flags=re.IGNORECASE,
+)
+assert not write_statements, f"Preflight must be read-only, found: {write_statements}"
+assert "PRAGMA foreign_key_check" in preflight
+print("✓ migrations are re-runnable and existing-D1 preflight is read-only")
