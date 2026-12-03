@@ -26,7 +26,7 @@ def reserve_free(reservation_id):
 for n in range(3):
     assert reserve_free(f"free-{n}") == (f"free-{n}",)
 assert reserve_free("free-over-limit") is None
-assert db.execute("SELECT count FROM usage_daily WHERE user_id='u1'").fetchone() == (4,)
+assert db.execute("SELECT count FROM usage_daily WHERE user_id='u1'").fetchone() == (3,)
 
 # Repeated refund only decrements the one reservation once.
 db.execute("""
@@ -188,7 +188,7 @@ assert db.execute(
 ).fetchone() == (1,)
 assert db.execute(
     "SELECT COUNT(*) FROM sqlite_master WHERE type='trigger' AND name LIKE 'generation_reservation_%'"
-).fetchone() == (3,)
+).fetchone() == (4,)
 
 # The existing-database preflight must remain read-only.
 preflight = (root / "scripts/preflight-existing-d1.sql").read_text()
