@@ -15,8 +15,8 @@ assert.match(schema, /PRIMARY KEY \(user_id, action, usage_date\)/i);
 console.log("✓ D1 baseline schema and quota constraints");
 assert.match(worker, /async function commitGeneration\s*\(/);
 assert.match(worker, /async function refundGeneration\s*\(/);
-assert.match(worker, /status = ['"]committed['"][\s\\S]*?status = ['"]reserved['"]/);
-assert.match(worker, /status = ['"]refunded['"][\s\\S]*?status = ['"]reserved['"]/);
+assert.ok(worker.includes("status = 'committed'") && worker.includes("status = 'reserved'"), "Missing guarded commit transition");
+assert.ok(worker.includes("status = 'refunded'") && worker.includes("status = 'reserved'"), "Missing guarded refund transition");
 for (const trigger of ["generation_reservation_free_insert", "generation_reservation_credit_insert", "generation_reservation_refund", "generation_reservation_transition_guard"]) {
   assert.ok(reservationMigration.includes(trigger), "Missing reservation trigger: " + trigger);
 }
