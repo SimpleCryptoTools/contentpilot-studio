@@ -143,3 +143,36 @@ test("rejects unsupported content formats before reserving quota", async () => {
   assert.equal(response.status, 400);
   assert.match((await response.json()).error, /پشتیبانی نمی‌شود/);
 });
+
+test("rejects unsupported image formats before reserving quota", async () => {
+  const db = {
+    prepare(sql) {
+      return {
+        bind() { return this; },
+        async first() {
+          if (sql.includes("FROM sessions s")) {
+            return { id: "test-user", email: "test@example.com", status: "active" };
+          }
+          throw new Error("Unexpected database query before image format validation");
+        }
+      };
+    }
+  };
+  const response = await worker.fetch(
+    new Request("https://worker.test/api", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: "Bearer " + "a".repeat(64)
+      },
+      body: JSON.stringify({
+        action: "image",
+        prompt: "A sample product photo",
+        imageType: "not-a-supported-format"
+      })
+    }),
+    { DB: db, AI: { run: async () => { throw new Error("AI must not run"); } } }
+  );
+  assert.equal(response.status, 400);
+  assert.match((await response.json()).error, /پشتیبانی نمی‌شود/);
+});
