@@ -337,3 +337,69 @@ test("rejects malformed bearer token formats without querying session storage", 
   assert.equal(response.status, 401);
   assert.equal(queried, false);
 });
+
+
+test("enforces the per-account login attempt limit before querying credentials", async () => {
+  const attempts = new Map();
+  let credentialLookupCount = 0;
+  const db = {
+    prepare(sql) {
+      let args = [];
+      return {
+        bind(...values) { args = values; return this; },
+        async run() { return { success: true, meta: { changes: 0 } }; },
+        async first() {
+          if (sql.includes("INSERT INTO auth_rate_limits")) {
+            const key = args[0];
+            const next = (attempts.get(key) || 0) + 1;
+            attempts.set(key, next);
+            return { attempts: next };
+          }
+          if (sql.includes("FROM users WHERE email")) {
+            credentialLookupCount++;
+            return null;
+          }
+          return null;
+        }
+      };
+    }
+  };
+
+  for (let index = 0; index < 8; index++) {
+    const response = await worker.fetch(
+      new Request("https://worker.test/api", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "CF-Connecting-IP": "203.0.113.10"
+        },
+        body: JSON.stringify({
+          action: "login",
+          email: "LIMIT@example.com",
+          password: "wrong-password"
+        })
+      }),
+      { DB: db }
+    );
+    assert.equal(response.status, 401);
+  }
+
+  assert.equal(credentialLookupCount, 8);
+  const blocked = await worker.fetch(
+    new Request("https://worker.test/api", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "CF-Connecting-IP": "203.0.113.10"
+      },
+      body: JSON.stringify({
+        action: "login",
+        email: "limit@example.com",
+        password: "wrong-password"
+      })
+    }),
+    { DB: db }
+  );
+  assert.equal(blocked.status, 429);
+  assert.equal(credentialLookupCount, 8);
+});
