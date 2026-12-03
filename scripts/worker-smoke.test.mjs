@@ -187,7 +187,7 @@ test("rejects expired bearer sessions", async () => {
         async first() {
           if (sql.includes("FROM sessions s")) {
             queriedSession = true;
-            assert.match(sql, /s\\.expires_at\\s*>\\s*\\?/);
+            assert.match(sql, /s\.expires_at\s*>\s*\?/);
             return null;
           }
           return null;
