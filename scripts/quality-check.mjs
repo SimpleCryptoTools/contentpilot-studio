@@ -7,7 +7,7 @@ for (const [label, pattern] of frontendChecks) { assert.match(html, pattern, "Mi
 const workerChecks = [["CORS preflight handling", /request\.method\s*===\s*["']OPTIONS["']/], ["POST-only API", /request\.method\s*!==\s*["']POST["']/], ["session bearer token parser", /function readBearerToken\s*\(/], ["PBKDF2 password hashing", /PBKDF2/], ["authentication rate limiting", /enforceAuthRateLimit\s*\(/], ["daily free quota", /FREE_DAILY_LIMIT/], ["generation reservation/refund", /reserveGeneration\s*\(/], ["image generation route", /action\s*===\s*["']image["']/], ["text generation route", /action\s*!==\s*["']text["']/], ["unsupported content kinds rejected", /supportedKinds\.includes\(kind\)/], ["unsupported image formats rejected", /supportedImageTypes/], ["no unverified payment activation", /No payment\/top-up action is exposed/]];
 for (const [label, pattern] of workerChecks) { assert.match(worker, pattern, "Missing or changed Worker requirement: " + label); console.log("✓ Worker: " + label); }
 assert.match(config, /binding\s*=\s*["']AI["']/); assert.match(config, /binding\s*=\s*["']DB["']/); console.log("✓ Cloudflare AI and D1 bindings");
-for (const table of ["users", "sessions", "wallets", "orders", "credit_ledger", "usage_daily"]) {
+for (const table of ["users", "sessions", "wallets", "orders", "credit_ledger", "usage_daily", "auth_rate_limits"]) {
   assert.ok(schema.includes("CREATE TABLE IF NOT EXISTS " + table + " ("), "Missing D1 baseline table: " + table);
 }
 assert.match(schema, /credits INTEGER NOT NULL DEFAULT 0 CHECK \(credits >= 0\)/i);
