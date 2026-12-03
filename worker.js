@@ -202,78 +202,75 @@ async function authenticate(db, request) {
 
 async function reserveGeneration(db, userId) {
   const today = utcDateString();
+  const freeReservationId = crypto.randomUUID();
 
-  // Atomically reserve one of the three daily free generations.
-  const freeUse = await db.prepare(`
-    INSERT INTO usage_daily (user_id, action, usage_date, count)
-    VALUES (?, 'generation', ?, 1)
-    ON CONFLICT(user_id, action, usage_date)
-    DO UPDATE SET count = count + 1
-    WHERE usage_daily.count < ?
-    RETURNING count
-  `).bind(userId, today, FREE_DAILY_LIMIT).first();
+  // The INSERT and its trigger update usage_daily as one SQLite statement.
+  // A concurrent request cannot reserve beyond the free limit.
+  const freeReservation = await db.prepare(`
+    INSERT INTO generation_reservations
+      (id, user_id, source, usage_date, status)
+    SELECT ?, ?, 'free', ?, 'reserved'
+    WHERE COALESCE((
+      SELECT count FROM usage_daily
+      WHERE user_id = ? AND action = 'generation' AND usage_date = ?
+    ), 0) < ?
+    RETURNING id
+  `).bind(
+    freeReservationId, userId, today, userId, today, FREE_DAILY_LIMIT
+  ).first();
 
-  if (freeUse) {
-    return { type: "free", userId, date: today };
+  if (freeReservation) {
+    return { id: freeReservation.id, type: "free", userId, date: today };
   }
 
-  // After free uses are exhausted, atomically consume one purchased credit.
-  const walletUpdate = await db.prepare(`
-    UPDATE wallets
-    SET credits = credits - 1, updated_at = unixepoch()
-    WHERE user_id = ? AND credits > 0
-    RETURNING credits
-  `).bind(userId).first();
+  const creditReservationId = crypto.randomUUID();
+  // The guarded INSERT and its trigger debit the wallet + write the ledger
+  // atomically. No separate compensating update is needed on failure.
+  const creditReservation = await db.prepare(`
+    INSERT INTO generation_reservations
+      (id, user_id, source, usage_date, status)
+    SELECT ?, ?, 'credit', ?, 'reserved'
+    WHERE EXISTS (
+      SELECT 1 FROM wallets WHERE user_id = ? AND credits > 0
+    )
+    RETURNING id
+  `).bind(
+    creditReservationId, userId, today, userId
+  ).first();
 
-  if (!walletUpdate) {
-    throw httpError(
-      402,
-      "سهمیه رایگان امروز تمام شده و اعتبار خریداری‌شده‌ای نداری."
-    );
+  if (creditReservation) {
+    return { id: creditReservation.id, type: "credit", userId, date: today };
   }
 
-  try {
-    await db.prepare(`
-      INSERT INTO credit_ledger (user_id, order_id, credit_change, reason)
-      VALUES (?, NULL, -1, 'AI generation')
-    `).bind(userId).run();
-  } catch (error) {
-    await db.prepare(`
-      UPDATE wallets
-      SET credits = credits + 1, updated_at = unixepoch()
-      WHERE user_id = ?
-    `).bind(userId).run();
-    throw error;
-  }
+  throw httpError(
+    402,
+    "سهمیه رایگان امروز تمام شده و اعتبار خریداری‌شده‌ای نداری."
+  );
+}
 
-  return { type: "credit", userId };
+async function commitGeneration(db, reservation) {
+  if (!reservation?.id) throw new Error("Missing generation reservation ID.");
+  const result = await db.prepare(`
+    UPDATE generation_reservations
+    SET status = 'committed', updated_at = unixepoch()
+    WHERE id = ? AND user_id = ? AND status = 'reserved'
+  `).bind(reservation.id, reservation.userId).run();
+
+  if (Number(result?.meta?.changes || 0) !== 1) {
+    throw new Error("Generation reservation could not be committed.");
+  }
 }
 
 async function refundGeneration(db, reservation) {
-  if (!reservation) return;
+  if (!reservation?.id) return;
 
-  if (reservation.type === "free") {
-    await db.prepare(`
-      UPDATE usage_daily
-      SET count = CASE WHEN count > 0 THEN count - 1 ELSE 0 END
-      WHERE user_id = ? AND action = 'generation' AND usage_date = ?
-    `).bind(reservation.userId, reservation.date).run();
-    return;
-  }
-
-  if (reservation.type === "credit") {
-    await db.batch([
-      db.prepare(`
-        UPDATE wallets
-        SET credits = credits + 1, updated_at = unixepoch()
-        WHERE user_id = ?
-      `).bind(reservation.userId),
-      db.prepare(`
-        INSERT INTO credit_ledger (user_id, order_id, credit_change, reason)
-        VALUES (?, NULL, 1, 'AI generation refund')
-      `).bind(reservation.userId)
-    ]);
-  }
+  // The status transition is the idempotency key. Its trigger reverses the
+  // exact free/credit accounting once, in the same SQLite statement.
+  await db.prepare(`
+    UPDATE generation_reservations
+    SET status = 'refunded', updated_at = unixepoch()
+    WHERE id = ? AND user_id = ? AND status = 'reserved'
+  `).bind(reservation.id, reservation.userId).run();
 }
 
 async function getUsageSnapshot(db, userId) {
@@ -510,6 +507,7 @@ Create only the visual image.
         }
 
         const usage = await getUsageSnapshot(env.DB, currentUser.id);
+        await commitGeneration(env.DB, reservation);
         reservation = null;
         return jsonResponse({
           imageData: "data:image/jpeg;base64," + imageResult.image,
@@ -591,6 +589,7 @@ Create only the visual image.
       if (!generatedText) throw new Error("AI returned an empty response.");
 
       const usage = await getUsageSnapshot(env.DB, currentUser.id);
+      await commitGeneration(env.DB, reservation);
       reservation = null;
       return jsonResponse({ text: generatedText, usage }, 200, corsHeaders);
 
