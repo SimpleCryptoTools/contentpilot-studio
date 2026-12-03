@@ -4,7 +4,8 @@
  *   AI  -> Workers AI
  *   DB  -> D1 database (contentpilot-db)
  *
- * Expected D1 schema: migrations/0001_initial_schema.sql
+ * Expected D1 schema: apply migrations/0001_initial_schema.sql and
+ * migrations/0002_idempotent_generation_reservations.sql in order.
  * The auth_rate_limits table is also created lazily for older databases.
  *
  * Security notes:
