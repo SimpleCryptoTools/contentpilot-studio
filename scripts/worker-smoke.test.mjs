@@ -42,3 +42,34 @@ test("reports missing Cloudflare bindings safely", async () => {
   const body = await response.json();
   assert.match(body.error, /دیتابیس|هوش مصنوعی/);
 });
+
+
+test("rejects malformed JSON with a client error", async () => {
+  const response = await worker.fetch(
+    new Request("https://worker.test/api", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: "{invalid-json"
+    }),
+    { DB: {}, AI: {} }
+  );
+  assert.equal(response.status, 400);
+  const body = await response.json();
+  assert.match(body.error, /JSON/);
+});
+
+for (const action of ["me", "text", "image"]) {
+  test("requires authentication for " + action + " action", async () => {
+    const response = await worker.fetch(
+      new Request("https://worker.test/api", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action, topic: "A sample topic" })
+      }),
+      { DB: {}, AI: { run: async () => ({ response: "should not run" }) } }
+    );
+    assert.equal(response.status, 401);
+    const body = await response.json();
+    assert.match(body.error, /وارد حساب/);
+  });
+}
