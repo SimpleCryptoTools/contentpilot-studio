@@ -333,7 +333,12 @@ export default {
     let userForRefund = null;
 
     try {
-      const body = await request.json();
+      let body;
+      try {
+        body = await request.json();
+      } catch (_) {
+        throw httpError(400, "بدنهٔ درخواست باید JSON معتبر باشد.");
+      }
       if (!body || typeof body !== "object" || Array.isArray(body)) {
         throw httpError(400, "اطلاعات ارسالی معتبر نیست.");
       }
