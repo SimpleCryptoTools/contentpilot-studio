@@ -6,9 +6,9 @@ This document separates checks that can be performed in GitHub Actions from chec
 
 - Frontend and Worker JavaScript syntax.
 - Static checks for the frontend, Worker routes, bindings, and payment-disabled safeguard.
-- HTTP smoke tests for CORS preflight, POST-only behavior, malformed JSON, missing bindings, unauthenticated account/generation routes, logout, and unsupported content formats.
+- HTTP smoke tests for CORS preflight, POST-only behavior, malformed JSON, missing bindings, unauthenticated account/generation routes, logout token hashing, malformed bearer tokens, expired-session SQL guard, disabled accounts, unknown actions, and unsupported content formats.
 - Baseline D1 schema presence and key quota constraints.
-- SQLite migration smoke tests for the incremental reservation schema: free-quota cap, one-time refund, committed-state guard, credit debit, and one-time credit restoration. These exercise SQLite triggers locally in CI, not a live Cloudflare D1 binding.
+- SQLite migration smoke tests for the incremental reservation schema: free-quota cap, one-time refund, committed-state guard, credit debit, one-time credit restoration, rollback on ledger failure, cascade deletion, repeatable migration application, and read-only preflight verification. Additional schema checks cover foreign-key integrity, case-insensitive email uniqueness, non-negative wallets, session expiry predicates, and unique provider transaction references. These exercise SQLite locally in CI, not a live Cloudflare D1 binding.
 
 ## Must be tested against a non-production Cloudflare environment
 
