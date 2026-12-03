@@ -176,3 +176,105 @@ test("rejects unsupported image formats before reserving quota", async () => {
   assert.equal(response.status, 400);
   assert.match((await response.json()).error, /پشتیبانی نمی‌شود/);
 });
+
+
+test("rejects expired bearer sessions", async () => {
+  let queriedSession = false;
+  const db = {
+    prepare(sql) {
+      return {
+        bind() { return this; },
+        async first() {
+          if (sql.includes("FROM sessions s")) {
+            queriedSession = true;
+            return null;
+          }
+          return null;
+        }
+      };
+    }
+  };
+  const response = await worker.fetch(
+    new Request("https://worker.test/api", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: "Bearer " + "b".repeat(64)
+      },
+      body: JSON.stringify({ action: "me" })
+    }),
+    { DB: db }
+  );
+  assert.equal(queriedSession, true);
+  assert.equal(response.status, 401);
+});
+
+test("rejects authenticated sessions belonging to disabled accounts", async () => {
+  const db = {
+    prepare(sql) {
+      return {
+        bind() { return this; },
+        async first() {
+          if (sql.includes("FROM sessions s")) {
+            return { id: "disabled-user", email: "disabled@example.com", status: "disabled" };
+          }
+          return null;
+        }
+      };
+    }
+  };
+  const response = await worker.fetch(
+    new Request("https://worker.test/api", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: "Bearer " + "c".repeat(64)
+      },
+      body: JSON.stringify({ action: "me" })
+    }),
+    { DB: db }
+  );
+  assert.equal(response.status, 401);
+});
+
+test("rejects JSON arrays instead of treating them as API request objects", async () => {
+  const response = await worker.fetch(
+    new Request("https://worker.test/api", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify([{ action: "logout" }])
+    }),
+    { DB: {} }
+  );
+  assert.equal(response.status, 400);
+});
+
+test("rejects unknown actions without invoking the AI provider", async () => {
+  const db = {
+    prepare(sql) {
+      return {
+        bind() { return this; },
+        async first() {
+          if (sql.includes("FROM sessions s")) {
+            return { id: "test-user", email: "test@example.com", status: "active" };
+          }
+          return null;
+        }
+      };
+    }
+  };
+  let aiCalled = false;
+  const response = await worker.fetch(
+    new Request("https://worker.test/api", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: "Bearer " + "d".repeat(64)
+      },
+      body: JSON.stringify({ action: "admin" })
+    }),
+    { DB: db, AI: { run: async () => { aiCalled = true; return {}; } } }
+  );
+  assert.equal(response.status, 400);
+  assert.equal(aiCalled, false);
+});
