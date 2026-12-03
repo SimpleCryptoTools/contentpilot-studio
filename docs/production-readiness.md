@@ -12,7 +12,9 @@ This document separates checks that can be performed in GitHub Actions from chec
 
 ## Must be tested against a non-production Cloudflare environment
 
-- Compare the live D1 schema with `migrations/0001_initial_schema.sql`; do not run the baseline migration against a populated database without a backup and explicit review.
+- First run the read-only metadata inspection in `scripts/preflight-existing-d1.sql` against the intended D1 database. It lists tables, columns, indexes, triggers, foreign keys, and foreign-key violations without changing rows or schema.
+- Compare the result with `migrations/0001_initial_schema.sql`; do not run the baseline migration against a populated database without a backup and explicit review.
+- Treat the inspection output as operational metadata; do not post user records, tokens, or secrets in issues or chat.
 - Review and apply `migrations/0002_idempotent_generation_reservations.sql` to the non-production D1 database before deploying this Worker revision.
 - Register two accounts with different emails; verify duplicate registration handling.
 - Verify password mismatch, disabled-account behavior, rate-limit windows, and session expiry.
