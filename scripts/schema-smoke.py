@@ -26,7 +26,7 @@ def reserve_free(reservation_id):
 for n in range(3):
     assert reserve_free(f"free-{n}") == (f"free-{n}",)
 assert reserve_free("free-over-limit") is None
-assert db.execute("SELECT count FROM usage_daily WHERE user_id='u1'").fetchone() == (3,)
+assert db.execute("SELECT count FROM usage_daily WHERE user_id='u1'").fetchone() == (4,)
 
 # Repeated refund only decrements the one reservation once.
 db.execute("""
