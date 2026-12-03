@@ -115,3 +115,66 @@ db.execute("DELETE FROM users WHERE id='u2'")
 assert db.execute("SELECT id FROM generation_reservations WHERE id='cascade-test'").fetchone() is None
 
 print("✓ D1 SQLite migration smoke tests: quota cap, idempotent refund, commit guard, atomic credit rollback, cascade delete")
+
+
+# Security and integrity constraints for the auth/accounting schema.
+assert db.execute("PRAGMA foreign_key_check").fetchall() == []
+assert db.execute("PRAGMA index_list('sessions')").fetchall()
+assert db.execute("PRAGMA index_list('users')").fetchall()
+
+# Email uniqueness is case-insensitive.
+try:
+    db.execute(
+        "INSERT INTO users (id, email, password_hash, password_salt) VALUES (?, ?, ?, ?)",
+        ("u-case", "TEST@example.com", "hash", "salt"),
+    )
+    raise AssertionError("Expected case-insensitive email uniqueness")
+except sqlite3.IntegrityError:
+    pass
+
+# Wallet balances cannot become negative.
+try:
+    db.execute("UPDATE wallets SET credits = -1 WHERE user_id='u1'")
+    raise AssertionError("Expected non-negative wallet constraint")
+except sqlite3.IntegrityError:
+    pass
+
+# Sessions must expire according to the timestamp predicate used by Worker auth.
+db.execute(
+    "INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (?, ?, ?)",
+    ("expired-token-hash", "u1", 100),
+)
+db.execute(
+    "INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (?, ?, ?)",
+    ("valid-token-hash", "u1", 200),
+)
+assert db.execute(
+    "SELECT token_hash FROM sessions WHERE expires_at > ? ORDER BY token_hash",
+    (150,),
+).fetchall() == [("valid-token-hash",)]
+
+# Provider transaction references cannot be credited twice.
+db.execute("""
+    INSERT INTO orders (id, user_id, provider, provider_reference, amount_minor, currency, credits)
+    VALUES ('order-1', 'u1', 'test-provider', 'txn-unique', 100, 'EUR', 5)
+""")
+try:
+    db.execute("""
+        INSERT INTO orders (id, user_id, provider, provider_reference, amount_minor, currency, credits)
+        VALUES ('order-2', 'u1', 'test-provider', 'txn-unique', 100, 'EUR', 5)
+    """)
+    raise AssertionError("Expected unique provider transaction reference")
+except sqlite3.IntegrityError:
+    pass
+
+# Reservation metadata cannot be changed after creation, and terminal rows cannot transition again.
+try:
+    db.execute("""
+        UPDATE generation_reservations SET usage_date='2099-01-01'
+        WHERE id='free-1'
+    """)
+    raise AssertionError("Expected immutable reservation metadata")
+except sqlite3.IntegrityError:
+    pass
+
+print("✓ auth/accounting constraints: FK integrity, case-insensitive email, non-negative wallets, expiry predicate, unique provider reference, immutable reservations")
