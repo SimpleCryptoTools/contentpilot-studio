@@ -41,6 +41,18 @@ The Worker expects these bindings:
 - `DB`: the D1 database named `contentpilot-db`
 - `AI`: Cloudflare Workers AI
 
+## Stuck generation reservations
+
+A Worker termination after reservation but before commit/refund can leave a row in `reserved` and temporarily consume free quota or one credit. Do not automatically refund old rows: a long-running generation may still be active, and an unconditional refund can create free-generation/credit abuse.
+
+After checking Worker execution logs and confirming the associated request is no longer running, inspect candidates with this read-only query:
+
+```bash
+npx wrangler d1 execute contentpilot-db --remote --file=./scripts/inspect-stale-reservations.sql
+```
+
+The query lists reservations older than 15 minutes but changes no data. Treat 15 minutes as a review threshold, not proof that a request is dead. Record the reservation ID and reconcile it against logs before any manual repair. Do not update reservation status or wallet/usage rows directly without a reviewed, transaction-safe recovery procedure.
+
 ## Payments
 
 Payments and credit top-ups are intentionally **disabled**. The `orders` and `credit_ledger` tables are groundwork only; there is no verified payment-provider webhook or automatic credit fulfillment. Do not enable a checkout button or credit fulfillment until provider signature verification, idempotency, refund handling, and sandbox end-to-end tests are implemented.
@@ -55,7 +67,6 @@ Payments and credit top-ups are intentionally **disabled**. The `orders` and `cr
 6. Review the pull request and explicitly approve merge/deployment.
 
 No deployment is performed by these checks.
-
 
 ## Existing D1 database: read-only preflight
 
