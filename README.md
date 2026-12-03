@@ -13,23 +13,27 @@ Requires Node.js 22 or newer.
 node scripts/validate.mjs
 node scripts/quality-check.mjs
 node --test scripts/worker-smoke.test.mjs
+python3 scripts/schema-smoke.py
 ```
 
 These checks cover static frontend/Worker requirements and HTTP behavior with mocked or absent bindings. They do **not** prove that the production D1 database or Workers AI models are correctly configured.
 
 ## D1 database setup
 
-The baseline schema is in [migrations/0001_initial_schema.sql](migrations/0001_initial_schema.sql).
+The baseline schema is in [migrations/0001_initial_schema.sql](migrations/0001_initial_schema.sql). The idempotent quota/credit reservation triggers are in [migrations/0002_idempotent_generation_reservations.sql](migrations/0002_idempotent_generation_reservations.sql).
 
 - Apply it only when creating a **new, empty** D1 database.
 - For an existing database, inspect its tables and columns first and compare them with the migration. Back up existing data before any schema change.
-- The Worker creates `auth_rate_limits` automatically on the first register/login request.
+- Apply `0002_idempotent_generation_reservations.sql` after the baseline and before deploying the Worker version that uses reservations.
+- For an existing database, inspect and back up first; apply only the incremental migration after confirming the baseline tables/columns are compatible.
+- The Worker creates `auth_rate_limits` automatically on the first register/login request if it is missing.
 - Never run a destructive reset against a database containing user data.
 
 For a new database, after confirming the database name and ID in `wrangler.toml`:
 
 ```bash
 npx wrangler d1 execute contentpilot-db --remote --file=./migrations/0001_initial_schema.sql
+npx wrangler d1 execute contentpilot-db --remote --file=./migrations/0002_idempotent_generation_reservations.sql
 ```
 
 The Worker expects these bindings:
