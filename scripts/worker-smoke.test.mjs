@@ -110,3 +110,36 @@ test("account authentication is not blocked by a missing AI binding", async () =
   );
   assert.equal(response.status, 401);
 });
+
+test("rejects unsupported content formats before reserving quota", async () => {
+  const db = {
+    prepare(sql) {
+      return {
+        bind() { return this; },
+        async first() {
+          if (sql.includes("FROM sessions s")) {
+            return { id: "test-user", email: "test@example.com", status: "active" };
+          }
+          throw new Error("Unexpected database query before format validation");
+        }
+      };
+    }
+  };
+  const response = await worker.fetch(
+    new Request("https://worker.test/api", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: "Bearer " + "a".repeat(64)
+      },
+      body: JSON.stringify({
+        action: "text",
+        topic: "A sample topic",
+        kind: "not-a-supported-format"
+      })
+    }),
+    { DB: db, AI: { run: async () => { throw new Error("AI must not run"); } } }
+  );
+  assert.equal(response.status, 400);
+  assert.match((await response.json()).error, /پشتیبانی نمی‌شود/);
+});
