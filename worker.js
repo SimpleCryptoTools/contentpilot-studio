@@ -475,6 +475,10 @@ export default {
         if (!env.AI) throw httpError(503, "اتصال هوش مصنوعی تنظیم نشده است.");
         const prompt = String(body.prompt || body.topic || "").trim();
         const imageType = String(body.imageType || "post").trim();
+        const supportedImageTypes = ["post", "story", "product", "cover"];
+        if (!supportedImageTypes.includes(imageType)) {
+          throw httpError(400, "نوع تصویر پشتیبانی نمی‌شود.");
+        }
 
         if (!prompt) throw httpError(400, "توضیح تصویر را وارد کن.");
         if (prompt.length > 1400) {
