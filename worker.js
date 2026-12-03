@@ -526,6 +526,10 @@ Create only the visual image.
 
       const topic = String(body.topic || "").trim();
       const kind = String(body.kind || "social").trim();
+      const supportedKinds = ["social", "video", "product", "ideas", "caption", "hashtags", "story", "ad", "email", "blog", "seo", "reply", "repurpose"];
+      if (!supportedKinds.includes(kind)) {
+        throw httpError(400, "نوع محتوای درخواستی پشتیبانی نمی‌شود.");
+      }
       const outputLanguage = String(body.outputLanguage || body.language || "en").toLowerCase();
       const supportedLanguages = {
         en: "English", fa: "Persian", es: "Spanish", fr: "French",
