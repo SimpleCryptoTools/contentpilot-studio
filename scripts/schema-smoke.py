@@ -83,4 +83,35 @@ db.execute("""
     WHERE id='credit-2' AND status='reserved'
 """)
 assert db.execute("SELECT credits FROM wallets WHERE user_id='u1'").fetchone() == (1,)
-print("✓ D1 SQLite migration smoke tests: free limit, idempotent refund, commit guard, credit debit/refund")
+
+# A ledger failure must roll back the reservation row and wallet debit too.
+db.execute("""
+    CREATE TRIGGER reject_generation_debit
+    BEFORE INSERT ON credit_ledger
+    WHEN NEW.reason = 'AI generation'
+    BEGIN
+        SELECT RAISE(ABORT, 'simulated ledger write failure');
+    END
+""")
+try:
+    reserve_credit("credit-rollback")
+    raise AssertionError("Expected simulated ledger failure")
+except sqlite3.IntegrityError:
+    pass
+assert db.execute("SELECT credits FROM wallets WHERE user_id='u1'").fetchone() == (1,)
+assert db.execute("SELECT id FROM generation_reservations WHERE id='credit-rollback'").fetchone() is None
+db.execute("DROP TRIGGER reject_generation_debit")
+
+# Deleting a user must cascade-delete their reservations.
+db.execute(
+    "INSERT INTO users (id, email, password_hash, password_salt) VALUES (?, ?, ?, ?)",
+    ("u2", "second@example.com", "hash", "salt"),
+)
+db.execute("""
+    INSERT INTO generation_reservations (id, user_id, source, usage_date, status)
+    VALUES ('cascade-test', 'u2', 'free', '2026-12-03', 'reserved')
+""")
+db.execute("DELETE FROM users WHERE id='u2'")
+assert db.execute("SELECT id FROM generation_reservations WHERE id='cascade-test'").fetchone() is None
+
+print("✓ D1 SQLite migration smoke tests: quota cap, idempotent refund, commit guard, atomic credit rollback, cascade delete")
