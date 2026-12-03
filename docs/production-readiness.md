@@ -24,6 +24,12 @@ This document separates checks that can be performed in GitHub Actions from chec
 - Verify text and image model output shapes, size limits, timeout behavior, and error messages.
 - Confirm D1 indexes and foreign-key behavior with real queries.
 
+## Stale reservation recovery
+
+If a Worker stops after reserving quota/credit but before committing or refunding, a reservation can remain in `reserved` state. The repository includes `scripts/inspect-stale-reservations.sql`, a read-only query that lists reservations older than 15 minutes. This is a review threshold only, not proof that the generation has stopped.
+
+Do not run an automatic age-based refund. A request may still be running, and an unconditional refund can allow quota/credit reuse while generation continues. Check Worker logs and confirm the request is no longer active before designing a manual repair. Any recovery operation must reconcile the reservation status and its associated usage/wallet/ledger effects atomically and be tested under concurrent requests. Until that is implemented and tested, handle anomalies manually with a reviewed runbook; never edit accounting rows ad hoc.
+
 ## Must be decided by the site owner before public launch
 
 - Publish a privacy notice with the legal operator name and contact details, exact data retention periods, user-rights/contact process, and the relevant service providers and processing locations. The UI currently explains that prompts are sent to the AI service and that drafts/calendar entries are browser-local, but this is not a complete legal policy.
