@@ -1,0 +1,41 @@
+# Production readiness and release checklist
+
+This document separates checks that can be performed in GitHub Actions from checks that require access to the actual Cloudflare account or business-owner decisions.
+
+## Verified in CI
+
+- Frontend and Worker JavaScript syntax.
+- Static checks for the frontend, Worker routes, bindings, and payment-disabled safeguard.
+- HTTP smoke tests for CORS preflight, POST-only behavior, malformed JSON, missing bindings, unauthenticated account/generation routes, logout, and unsupported content formats.
+- Baseline D1 schema presence and key quota constraints.
+
+## Must be tested against a non-production Cloudflare environment
+
+- Compare the live D1 schema with `migrations/0001_initial_schema.sql`; do not run the baseline migration against a populated database without a backup and explicit review.
+- Register two accounts with different emails; verify duplicate registration handling.
+- Verify password mismatch, disabled-account behavior, rate-limit windows, and session expiry.
+- Verify logout invalidates only the submitted session.
+- Make concurrent generation requests at the free-quota boundary and confirm there is no overspend.
+- Force Workers AI failures after reservation and verify the quota/credit refund and ledger entries exactly once.
+- Verify text and image model output shapes, size limits, timeout behavior, and error messages.
+- Confirm D1 indexes and foreign-key behavior with real queries.
+
+## Must be decided by the site owner before public launch
+
+- Publish a privacy notice with the legal operator name and contact details, exact data retention periods, user-rights/contact process, and the relevant service providers and processing locations. The UI currently explains that prompts are sent to the AI service and that drafts/calendar entries are browser-local, but this is not a complete legal policy.
+- Publish terms of use, acceptable-use rules, liability/disclaimer wording, and a support contact.
+- Confirm jurisdiction, business identity, and any tax/consumer-law requirements with an appropriate adviser.
+- Decide support and incident-response ownership.
+
+## Payments
+
+Payments stay disabled. Before enabling them, implement and test:
+- A verified provider webhook/signature check (never trust a browser success redirect).
+- Idempotent event/order processing and unique provider transaction references.
+- Atomic order status and credit-ledger updates.
+- Duplicate, delayed, reversed, refunded, and disputed payment handling.
+- Sandbox end-to-end purchase tests, followed by a separately approved live test.
+
+## Final release gate
+
+The PRs remain unmerged. Merge and deployment require explicit owner approval after the environment checks and business/legal items above are complete.
