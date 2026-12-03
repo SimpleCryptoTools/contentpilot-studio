@@ -321,10 +321,10 @@ export default {
       );
     }
 
-    if (!env.DB || !env.AI) {
+    if (!env.DB) {
       return jsonResponse(
-        { error: "اتصال دیتابیس یا هوش مصنوعی تنظیم نشده است." },
-        500,
+        { error: "اتصال دیتابیس تنظیم نشده است." },
+        503,
         corsHeaders
       );
     }
@@ -472,6 +472,7 @@ export default {
 
       // IMAGE GENERATION
       if (action === "image") {
+        if (!env.AI) throw httpError(503, "اتصال هوش مصنوعی تنظیم نشده است.");
         const prompt = String(body.prompt || body.topic || "").trim();
         const imageType = String(body.imageType || "post").trim();
 
@@ -520,6 +521,8 @@ Create only the visual image.
       if (action !== "text") {
         throw httpError(400, "عملیات درخواستی شناخته نشد.");
       }
+
+      if (!env.AI) throw httpError(503, "اتصال هوش مصنوعی تنظیم نشده است.");
 
       const topic = String(body.topic || "").trim();
       const kind = String(body.kind || "social").trim();
