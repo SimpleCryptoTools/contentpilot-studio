@@ -1,0 +1,44 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import worker from "../worker.js";
+
+test("answers browser CORS preflight without requiring bindings", async () => {
+  const request = new Request("https://worker.test/api", {
+    method: "OPTIONS",
+    headers: {
+      Origin: "https://simplecryptotools.github.io",
+      "Access-Control-Request-Method": "POST",
+      "Access-Control-Request-Headers": "content-type,authorization"
+    }
+  });
+  const response = await worker.fetch(request, {});
+  assert.equal(response.status, 204);
+  assert.equal(response.headers.get("Access-Control-Allow-Origin"), "*");
+  assert.match(response.headers.get("Access-Control-Allow-Methods") || "", /POST/);
+  assert.match(response.headers.get("Access-Control-Allow-Headers") || "", /Authorization/i);
+});
+
+test("rejects non-POST API requests", async () => {
+  const response = await worker.fetch(
+    new Request("https://worker.test/api", { method: "GET" }),
+    {}
+  );
+  assert.equal(response.status, 405);
+  assert.equal(response.headers.get("Cache-Control"), "no-store");
+  const body = await response.json();
+  assert.equal(typeof body.error, "string");
+});
+
+test("reports missing Cloudflare bindings safely", async () => {
+  const response = await worker.fetch(
+    new Request("https://worker.test/api", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "text" })
+    }),
+    {}
+  );
+  assert.equal(response.status, 500);
+  const body = await response.json();
+  assert.match(body.error, /دیتابیس|هوش مصنوعی/);
+});
