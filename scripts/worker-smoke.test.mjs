@@ -403,3 +403,92 @@ test("enforces the per-account login attempt limit before querying credentials",
   assert.equal(blocked.status, 429);
   assert.equal(credentialLookupCount, 8);
 });
+
+
+test("blocks login for an account whose email is not verified", async () => {
+  const db = {
+    prepare(sql) {
+      return {
+        bind() { return this; },
+        async run() { return { success: true, meta: { changes: 0 } }; },
+        async first() {
+          if (sql.includes("INSERT INTO auth_rate_limits")) return { attempts: 1 };
+          if (sql.includes("FROM users WHERE email")) {
+            return {
+              id: "pending-user",
+              email: "pending@example.com",
+              password_hash: "unused",
+              password_salt: "unused",
+              status: "active",
+              email_verified_at: null
+            };
+          }
+          return null;
+        }
+      };
+    }
+  };
+  const response = await worker.fetch(
+    new Request("https://worker.test/api", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        action: "login",
+        email: "pending@example.com",
+        password: "a-long-enough-password"
+      })
+    }),
+    { DB: db }
+  );
+  assert.equal(response.status, 403);
+  assert.match((await response.json()).error, /ایمیل/);
+});
+
+test("password reset request uses a generic response for an unknown email", async () => {
+  const db = {
+    prepare(sql) {
+      return {
+        bind() { return this; },
+        async run() { return { success: true, meta: { changes: 0 } }; },
+        async first() {
+          if (sql.includes("INSERT INTO auth_rate_limits")) return { attempts: 1 };
+          if (sql.includes("SELECT id, email FROM users")) return null;
+          return null;
+        }
+      };
+    }
+  };
+  const response = await worker.fetch(
+    new Request("https://worker.test/api", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "request_password_reset", email: "unknown@example.com" })
+    }),
+    { DB: db }
+  );
+  assert.equal(response.status, 202);
+  const body = await response.json();
+  assert.equal(body.ok, true);
+  assert.match(body.message, /اگر حساب/);
+  assert.equal(JSON.stringify(body).includes("unknown@example.com"), false);
+});
+
+test("rejects malformed password-reset tokens before touching storage", async () => {
+  let queried = false;
+  const db = {
+    prepare() {
+      queried = true;
+      throw new Error("Database must not be queried for malformed token");
+    }
+  };
+  const response = await worker.fetch(
+    new Request("https://worker.test/api", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "reset_password", token: "not-a-token", password: "long-enough-password" })
+    }),
+    { DB: db }
+  );
+  assert.equal(response.status, 400);
+  assert.equal(queried, false);
+});
