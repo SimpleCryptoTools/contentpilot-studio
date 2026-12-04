@@ -209,9 +209,12 @@ assert db.execute(
 # The existing-database preflight must remain read-only.
 preflight = (root / "scripts/preflight-existing-d1.sql").read_text()
 import re
+# Ignore SQL comments so the assertion checks executable statements, not the
+# explanatory safety note that names forbidden write operations.
+preflight_sql = re.sub(r"--.*?$", "", preflight, flags=re.MULTILINE)
 write_statements = re.findall(
     r"\b(CREATE|ALTER|INSERT|UPDATE|DELETE|DROP|REPLACE)\b",
-    preflight,
+    preflight_sql,
     flags=re.IGNORECASE,
 )
 assert not write_statements, f"Preflight must be read-only, found: {write_statements}"
