@@ -11,6 +11,22 @@ db.execute(
     ("u1", "test@example.com", "hash", "salt"),
 )
 db.execute("INSERT INTO wallets (user_id, credits) VALUES ('u1', 2)")
+# Email-auth migration: preserve existing users as verified, new users start unverified.
+db.executescript((root / "migrations/0003_email_verification_and_password_reset.sql").read_text())
+assert db.execute("SELECT email_verified_at FROM users WHERE id='u1'").fetchone()[0] is not None
+db.execute("INSERT INTO users (id, email, password_hash, password_salt) VALUES (?, ?, ?, ?)",
+           ("u-new", "new@example.com", "hash", "salt"))
+assert db.execute("SELECT email_verified_at FROM users WHERE id='u-new'").fetchone() == (None,)
+db.execute("INSERT INTO auth_action_tokens (token_hash, user_id, purpose, expires_at) VALUES (?, ?, ?, ?)",
+           ("hashed-action-token", "u-new", "verify_email", 9999999999))
+assert db.execute("SELECT COUNT(*) FROM auth_action_tokens WHERE token_hash='hashed-action-token'").fetchone() == (1,)
+try:
+    db.execute("INSERT INTO auth_action_tokens (token_hash, user_id, purpose, expires_at) VALUES (?, ?, ?, ?)",
+               ("bad-purpose-token", "u-new", "other", 9999999999))
+    raise AssertionError("Expected action-token purpose constraint")
+except sqlite3.IntegrityError:
+    pass
+
 
 def reserve_free(reservation_id):
     return db.execute("""
@@ -200,4 +216,5 @@ write_statements = re.findall(
 )
 assert not write_statements, f"Preflight must be read-only, found: {write_statements}"
 assert "PRAGMA foreign_key_check" in preflight
-print("✓ migrations are re-runnable and existing-D1 preflight is read-only")
+print("✓ email verification schema preserves legacy users and leaves new accounts unverified")
+print("✓ migrations are re-runnable and existing-D1 preflight is read-only (0003 is one-time)")
