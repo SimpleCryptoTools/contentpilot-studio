@@ -495,7 +495,7 @@ export default {
       // RESEND EMAIL VERIFICATION (generic response for unknown addresses)
       if (action === "resend_verification") {
         const email = String(body.email || "").trim().toLowerCase();
-        if (email.length > 254 || !/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email)) {
+        if (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
           throw httpError(400, "یک ایمیل معتبر وارد کن.");
         }
         await enforceAuthRateLimit(env.DB, request, email, "verify");
@@ -514,7 +514,7 @@ export default {
       // REQUEST PASSWORD RESET (always returns the same public response)
       if (action === "request_password_reset") {
         const email = String(body.email || "").trim().toLowerCase();
-        if (email.length > 254 || !/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email)) {
+        if (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
           throw httpError(400, "یک ایمیل معتبر وارد کن.");
         }
         await enforceAuthRateLimit(env.DB, request, email, "password_reset");
@@ -573,9 +573,6 @@ export default {
         return jsonResponse({ ok: true, message: "رمز عبور تغییر کرد. دوباره وارد حساب شو." }, 200, corsHeaders);
       }
 
-        const snapshot = await getAccountSnapshot(env.DB, userId, email);
-        snapshot.accessToken = accessToken;
-        return jsonResponse(snapshot, 201, corsHeaders);
       }
 
       // LOGIN
