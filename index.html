@@ -861,6 +861,10 @@
             <button class="account-toggle" type="button" id="authToggle" data-i18n="switchToLogin">قبلاً حساب داری؟ ورود</button>
           </div>
         </form>
+        <div class="account-recovery-actions" style="display:flex;gap:12px;flex-wrap:wrap;margin-top:10px">
+          <button class="account-toggle" type="button" id="forgotPasswordButton" data-i18n="forgotPasswordButton">رمز عبور را فراموش کردی؟</button>
+          <button class="account-toggle" type="button" id="resendVerificationButton" data-i18n="resendVerificationButton">ارسال دوباره ایمیل تأیید</button>
+        </div>
       </div>
       <div class="account-summary" id="accountSummary" aria-live="polite">
         <div class="account-summary-top">
@@ -1431,7 +1435,15 @@
       logoutSuccess: "از حساب خارج شدی.",
       authError: "ورود یا ثبت‌نام انجام نشد. اطلاعات را بررسی کن.",
       passwordHint: "رمز عبور باید حداقل ۱۰ نویسه باشد.",
-      accountLoadError: "اطلاعات حساب دریافت نشد. دوباره وارد شو."
+      accountLoadError: "اطلاعات حساب دریافت نشد. دوباره وارد شو.",
+      forgotPasswordButton: "رمز عبور را فراموش کردی؟",
+      resendVerificationButton: "ارسال دوباره ایمیل تأیید",
+      emailVerificationSent: "حساب ایجاد شد. برای فعال‌سازی، ایمیل خود را بررسی کن.",
+      resetRequestSent: "اگر حساب تأییدشده‌ای با این ایمیل وجود داشته باشد، راهنمای بازیابی ارسال می‌شود.",
+      passwordResetSuccess: "رمز عبور تغییر کرد. اکنون دوباره وارد شو.",
+      emailVerified: "ایمیل تأیید شد و وارد حساب شدی.",
+      invalidEmailPrompt: "یک ایمیل معتبر وارد کن.",
+      newPasswordPrompt: "رمز عبور جدید (حداقل ۱۰ نویسه) را وارد کن:"
     },
 
     en: {
@@ -1604,7 +1616,15 @@
       logoutSuccess: "You have signed out.",
       authError: "Sign-in or registration failed. Check your details.",
       passwordHint: "Password must be at least 10 characters.",
-      accountLoadError: "Could not load your account. Please sign in again."
+      accountLoadError: "Could not load your account. Please sign in again.",
+      forgotPasswordButton: "Forgot password?",
+      resendVerificationButton: "Resend verification email",
+      emailVerificationSent: "Account created. Check your email to activate it.",
+      resetRequestSent: "If a verified account exists for this address, reset instructions will be sent.",
+      passwordResetSuccess: "Password changed. Please sign in again.",
+      emailVerified: "Email verified. You are now signed in.",
+      invalidEmailPrompt: "Enter a valid email address.",
+      newPasswordPrompt: "Enter a new password (at least 10 characters):"
     }
   };
 
@@ -1813,6 +1833,11 @@
         password
       });
 
+      if (data.verificationRequired) {
+        setAuthMessage(data.message || t("emailVerificationSent"));
+        $("authPassword").value = "";
+        return;
+      }
       if (!data.accessToken) throw new Error(t("authError"));
       accessToken = data.accessToken;
       try { sessionStorage.setItem(SESSION_KEY, accessToken); } catch (_) {}
@@ -1826,6 +1851,62 @@
       renderAuthMode();
     }
   });
+
+  $("forgotPasswordButton").addEventListener("click", async () => {
+    const email = window.prompt(t("emailPlaceholder"), $("authEmail").value.trim());
+    if (!email) return;
+    try {
+      const result = await authRequest({ action: "request_password_reset", email: email.trim() });
+      setAuthMessage(result.message || t("resetRequestSent"));
+    } catch (error) {
+      setAuthMessage(error.message || t("authError"), true);
+    }
+  });
+
+  $("resendVerificationButton").addEventListener("click", async () => {
+    const email = window.prompt(t("emailPlaceholder"), $("authEmail").value.trim());
+    if (!email) return;
+    try {
+      const result = await authRequest({ action: "resend_verification", email: email.trim() });
+      setAuthMessage(result.message || t("emailVerificationSent"));
+    } catch (error) {
+      setAuthMessage(error.message || t("authError"), true);
+    }
+  });
+
+  async function handleAccountActionLink() {
+    const params = new URLSearchParams(window.location.search);
+    const verificationToken = params.get("verify_email");
+    const resetToken = params.get("reset_password");
+    if (verificationToken) {
+      try {
+        const data = await authRequest({ action: "verify_email", token: verificationToken });
+        if (!data.accessToken) throw new Error(t("authError"));
+        accessToken = data.accessToken;
+        try { sessionStorage.setItem(SESSION_KEY, accessToken); } catch (_) {}
+        renderAccount(data);
+        setAuthMessage(t("emailVerified"));
+      } catch (error) {
+        setAuthMessage(error.message || t("authError"), true);
+      }
+      params.delete("verify_email");
+    } else if (resetToken) {
+      const password = window.prompt(t("newPasswordPrompt"));
+      if (password) {
+        try {
+          const result = await authRequest({ action: "reset_password", token: resetToken, password });
+          setAuthMessage(result.message || t("passwordResetSuccess"));
+          authMode = "login";
+          renderAuthMode();
+        } catch (error) {
+          setAuthMessage(error.message || t("authError"), true);
+        }
+      }
+      params.delete("reset_password");
+    }
+    const query = params.toString();
+    window.history.replaceState(null, "", window.location.pathname + (query ? "?" + query : "") + window.location.hash);
+  }
 
   $("logoutButton").addEventListener("click", async () => {
     try {
@@ -2262,6 +2343,7 @@
   setLanguage(currentLanguage);
   renderAuthMode();
   refreshAccount();
+  handleAccountActionLink();
 })();
 </script>
 </body>
