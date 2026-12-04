@@ -210,7 +210,7 @@ assert db.execute(
 preflight = (root / "scripts/preflight-existing-d1.sql").read_text()
 import re
 write_statements = re.findall(
-    r"\\b(CREATE|ALTER|INSERT|UPDATE|DELETE|DROP|REPLACE)\\b",
+    r"\b(CREATE|ALTER|INSERT|UPDATE|DELETE|DROP|REPLACE)\b",
     preflight,
     flags=re.IGNORECASE,
 )
