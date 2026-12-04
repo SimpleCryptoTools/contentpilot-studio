@@ -158,13 +158,18 @@ function accountActionUrl(env, parameter, token) {
 }
 
 async function deliverAccountAction(env, email, purpose, token) {
-  const isVerification = purpose === "verify_email";
-  const url = accountActionUrl(env, isVerification ? "verify_email" : "reset_password", token);
-  const subject = isVerification ? "Verify your ContentPilot email" : "Reset your ContentPilot password";
-  const text = isVerification
-    ? "Verify your ContentPilot email using this one-time link (expires in 24 hours):\n\n" + url + "\n\nIf you did not create this account, you can ignore this message."
-    : "Reset your ContentPilot password using this one-time link (expires in 1 hour):\n\n" + url + "\n\nIf you did not request this, you can ignore this message.";
-  return sendAccountEmail(env, email, subject, text);
+  try {
+    const isVerification = purpose === "verify_email";
+    const url = accountActionUrl(env, isVerification ? "verify_email" : "reset_password", token);
+    const subject = isVerification ? "Verify your ContentPilot email" : "Reset your ContentPilot password";
+    const text = isVerification
+      ? "Verify your ContentPilot email using this one-time link (expires in 24 hours):\n\n" + url + "\n\nIf you did not create this account, you can ignore this message."
+      : "Reset your ContentPilot password using this one-time link (expires in 1 hour):\n\n" + url + "\n\nIf you did not request this, you can ignore this message.";
+    return sendAccountEmail(env, email, subject, text);
+  } catch (_) {
+    console.error("Transactional email link could not be prepared.");
+    return false;
+  }
 }
 
 async function bumpRateLimit(db, rateKey, maxAttempts, windowSeconds) {
