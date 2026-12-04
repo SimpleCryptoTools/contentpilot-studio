@@ -583,8 +583,6 @@ export default {
         return jsonResponse({ ok: true, message: "رمز عبور تغییر کرد. دوباره وارد حساب شو." }, 200, corsHeaders);
       }
 
-      }
-
       // LOGIN
       if (action === "login") {
         const email = String(body.email || "").trim().toLowerCase();
