@@ -106,6 +106,62 @@ async function ensureAuthRateLimitTable(db) {
   `).run();
 }
 
+
+async function sendAccountEmail(env, to, subject, text) {
+  // Resend is optional until the owner configures a verified sender and secret.
+  if (!env.RESEND_API_KEY || !env.EMAIL_FROM) return false;
+  const response = await fetch("https://api.resend.com/emails", {
+    method: "POST",
+    headers: {
+      "Authorization": "Bearer " + env.RESEND_API_KEY,
+      "Content-Type": "application/json"
+    },
+    body: JSON.stringify({ from: env.EMAIL_FROM, to: [to], subject, text })
+  });
+  if (!response.ok) {
+    // Do not log addresses, message bodies, provider responses, or tokens.
+    console.error("Transactional email provider returned status", response.status);
+    return false;
+  }
+  return true;
+}
+
+async function createAccountActionToken(db, userId, purpose) {
+  const token = randomHex(32);
+  const tokenHash = await sha256(token);
+  const now = Math.floor(Date.now() / 1000);
+  const ttl = purpose === "verify_email" ? 24 * 60 * 60 : 60 * 60;
+  await db.batch([
+    db.prepare("DELETE FROM auth_action_tokens WHERE user_id = ? AND purpose = ? AND consumed_at IS NULL")
+      .bind(userId, purpose),
+    db.prepare(`
+      INSERT INTO auth_action_tokens (token_hash, user_id, purpose, expires_at)
+      VALUES (?, ?, ?, ?)
+    `).bind(tokenHash, userId, purpose, now + ttl)
+  ]);
+  return token;
+}
+
+function accountActionUrl(env, parameter, token) {
+  const base = env.APP_URL || "https://simplecryptotools.github.io/contentpilot-studio/";
+  const url = new URL(base);
+  if (url.protocol !== "https:" || url.hostname !== "simplecryptotools.github.io") {
+    throw new Error("APP_URL must be the HTTPS ContentPilot application URL.");
+  }
+  url.searchParams.set(parameter, token);
+  return url.toString();
+}
+
+async function deliverAccountAction(env, email, purpose, token) {
+  const isVerification = purpose === "verify_email";
+  const url = accountActionUrl(env, isVerification ? "verify_email" : "reset_password", token);
+  const subject = isVerification ? "Verify your ContentPilot email" : "Reset your ContentPilot password";
+  const text = isVerification
+    ? "Verify your ContentPilot email using this one-time link (expires in 24 hours):\n\n" + url + "\n\nIf you did not create this account, you can ignore this message."
+    : "Reset your ContentPilot password using this one-time link (expires in 1 hour):\n\n" + url + "\n\nIf you did not request this, you can ignore this message.";
+  return sendAccountEmail(env, email, subject, text);
+}
+
 async function bumpRateLimit(db, rateKey, maxAttempts, windowSeconds) {
   const now = Math.floor(Date.now() / 1000);
   const resetBefore = now - windowSeconds;
@@ -361,13 +417,10 @@ export default {
           throw httpError(409, "این ایمیل قبلاً ثبت شده است. وارد حساب شو.");
         }
 
+
         const userId = crypto.randomUUID();
         const salt = randomHex(16);
         const hash = await derivePasswordHash(password, salt);
-        const accessToken = randomHex(32);
-        const tokenHash = await sha256(accessToken);
-        const now = Math.floor(Date.now() / 1000);
-        const expiresAt = now + SESSION_DAYS * 86400;
 
         try {
           await env.DB.batch([
@@ -375,13 +428,8 @@ export default {
               INSERT INTO users (id, email, password_hash, password_salt, status)
               VALUES (?, ?, ?, ?, 'active')
             `).bind(userId, email, hash, salt),
-            env.DB.prepare(`
-              INSERT INTO wallets (user_id, credits) VALUES (?, 0)
-            `).bind(userId),
-            env.DB.prepare(`
-              INSERT INTO sessions (token_hash, user_id, expires_at)
-              VALUES (?, ?, ?)
-            `).bind(tokenHash, userId, expiresAt)
+            env.DB.prepare("INSERT INTO wallets (user_id, credits) VALUES (?, 0)")
+              .bind(userId)
           ]);
         } catch (error) {
           if (String(error?.message || "").toLowerCase().includes("unique")) {
@@ -389,6 +437,141 @@ export default {
           }
           throw error;
         }
+
+        const verificationToken = await createAccountActionToken(
+          env.DB, userId, "verify_email"
+        );
+        const delivered = await deliverAccountAction(
+          env, email, "verify_email", verificationToken
+        );
+        if (!delivered) {
+          throw httpError(
+            503,
+            "حساب ایجاد شد، اما ارسال ایمیل فعال نیست. پس از تنظیم سرویس ایمیل، درخواست ارسال دوباره بده."
+          );
+        }
+        return jsonResponse({
+          ok: true,
+          verificationRequired: true,
+          message: "برای فعال‌سازی حساب، پیوند تأیید را از ایمیل خود باز کن."
+        }, 202, corsHeaders);
+      }
+
+      // EMAIL VERIFICATION
+      if (action === "verify_email") {
+        const token = String(body.token || "");
+        if (!/^[a-f0-9]{64}$/i.test(token)) {
+          throw httpError(400, "پیوند تأیید معتبر نیست یا منقضی شده است.");
+        }
+        const now = Math.floor(Date.now() / 1000);
+        const tokenHash = await sha256(token);
+        const verified = await env.DB.prepare(`
+          UPDATE users
+          SET email_verified_at = ?
+          WHERE id = (
+            SELECT user_id FROM auth_action_tokens
+            WHERE token_hash = ? AND purpose = 'verify_email'
+              AND consumed_at IS NULL AND expires_at > ?
+          )
+          AND email_verified_at IS NULL
+          RETURNING id, email
+        `).bind(now, tokenHash, now).first();
+        if (!verified) {
+          throw httpError(400, "پیوند تأیید معتبر نیست یا منقضی شده است.");
+        }
+        const accessToken = randomHex(32);
+        const accessTokenHash = await sha256(accessToken);
+        await env.DB.batch([
+          env.DB.prepare("UPDATE auth_action_tokens SET consumed_at = ? WHERE token_hash = ? AND consumed_at IS NULL")
+            .bind(now, tokenHash),
+          env.DB.prepare("INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (?, ?, ?)")
+            .bind(accessTokenHash, verified.id, now + SESSION_DAYS * 86400)
+        ]);
+        const snapshot = await getAccountSnapshot(env.DB, verified.id, verified.email);
+        snapshot.accessToken = accessToken;
+        return jsonResponse(snapshot, 200, corsHeaders);
+      }
+
+      // RESEND EMAIL VERIFICATION (generic response for unknown addresses)
+      if (action === "resend_verification") {
+        const email = String(body.email || "").trim().toLowerCase();
+        if (email.length > 254 || !/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email)) {
+          throw httpError(400, "یک ایمیل معتبر وارد کن.");
+        }
+        await enforceAuthRateLimit(env.DB, request, email, "verify");
+        const user = await env.DB.prepare(`
+          SELECT id, email FROM users
+          WHERE email = ? COLLATE NOCASE AND email_verified_at IS NULL
+          LIMIT 1
+        `).bind(email).first();
+        if (user) {
+          const token = await createAccountActionToken(env.DB, user.id, "verify_email");
+          await deliverAccountAction(env, user.email, "verify_email", token);
+        }
+        return jsonResponse({ ok: true, message: "اگر حساب نیازمند تأیید باشد، ایمیل راهنما ارسال می‌شود." }, 202, corsHeaders);
+      }
+
+      // REQUEST PASSWORD RESET (always returns the same public response)
+      if (action === "request_password_reset") {
+        const email = String(body.email || "").trim().toLowerCase();
+        if (email.length > 254 || !/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email)) {
+          throw httpError(400, "یک ایمیل معتبر وارد کن.");
+        }
+        await enforceAuthRateLimit(env.DB, request, email, "password_reset");
+        const user = await env.DB.prepare(
+          "SELECT id, email FROM users WHERE email = ? COLLATE NOCASE AND email_verified_at IS NOT NULL LIMIT 1"
+        ).bind(email).first();
+        if (user) {
+          const token = await createAccountActionToken(env.DB, user.id, "password_reset");
+          await deliverAccountAction(env, user.email, "password_reset", token);
+        }
+        return jsonResponse({
+          ok: true,
+          message: "اگر حساب تأییدشده‌ای با این ایمیل وجود داشته باشد، راهنمای بازیابی ارسال می‌شود."
+        }, 202, corsHeaders);
+      }
+
+      // RESET PASSWORD: token is single-use; all existing sessions are revoked.
+      if (action === "reset_password") {
+        const token = String(body.token || "");
+        const password = String(body.password || "");
+        if (!/^[a-f0-9]{64}$/i.test(token)) {
+          throw httpError(400, "پیوند بازیابی معتبر نیست یا منقضی شده است.");
+        }
+        if (password.length < 10 || password.length > 128) {
+          throw httpError(400, "رمز عبور باید بین ۱۰ تا ۱۲۸ نویسه باشد.");
+        }
+        const salt = randomHex(16);
+        const hash = await derivePasswordHash(password, salt);
+        const now = Math.floor(Date.now() / 1000);
+        const tokenHash = await sha256(token);
+        const results = await env.DB.batch([
+          env.DB.prepare(`
+            UPDATE auth_action_tokens SET consumed_at = ?
+            WHERE token_hash = ? AND purpose = 'password_reset'
+              AND consumed_at IS NULL AND expires_at > ?
+            RETURNING user_id
+          `).bind(now, tokenHash, now),
+          env.DB.prepare(`
+            UPDATE users SET password_hash = ?, password_salt = ?
+            WHERE id = (
+              SELECT user_id FROM auth_action_tokens
+              WHERE token_hash = ? AND purpose = 'password_reset' AND consumed_at = ?
+            )
+          `).bind(hash, salt, tokenHash, now),
+          env.DB.prepare(`
+            DELETE FROM sessions
+            WHERE user_id = (
+              SELECT user_id FROM auth_action_tokens
+              WHERE token_hash = ? AND purpose = 'password_reset' AND consumed_at = ?
+            )
+          `).bind(tokenHash, now)
+        ]);
+        if (Number(results?.[0]?.meta?.changes || 0) !== 1) {
+          throw httpError(400, "پیوند بازیابی معتبر نیست یا منقضی شده است.");
+        }
+        return jsonResponse({ ok: true, message: "رمز عبور تغییر کرد. دوباره وارد حساب شو." }, 200, corsHeaders);
+      }
 
         const snapshot = await getAccountSnapshot(env.DB, userId, email);
         snapshot.accessToken = accessToken;
@@ -407,12 +590,15 @@ export default {
         await enforceAuthRateLimit(env.DB, request, email, "login");
 
         const user = await env.DB.prepare(`
-          SELECT id, email, password_hash, password_salt, status
+          SELECT id, email, password_hash, password_salt, status, email_verified_at
           FROM users WHERE email = ? COLLATE NOCASE LIMIT 1
         `).bind(email).first();
 
         if (!user || user.status !== "active") {
           throw httpError(401, "ایمیل یا رمز عبور اشتباه است.");
+        }
+        if (!user.email_verified_at) {
+          throw httpError(403, "ابتدا ایمیل خود را تأیید کن. در صورت نیاز، درخواست ارسال دوباره بده.");
         }
 
         const candidateHash = await derivePasswordHash(password, user.password_salt);
