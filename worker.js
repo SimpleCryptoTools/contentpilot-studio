@@ -797,7 +797,7 @@ Create only the visual image.
       }
 
       const status = Number(error?.status) || 500;
-      const message = status === 401 || status === 402 || status === 409 || status === 429
+      const message = status === 401 || status === 402 || status === 403 || status === 409 || status === 429
         ? error.message
         : status === 400
           ? error.message
