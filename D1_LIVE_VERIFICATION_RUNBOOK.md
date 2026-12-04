@@ -37,10 +37,11 @@ This runbook is an operator-controlled release gate. Repository CI uses local SQ
 
 1. Confirm the isolated database is empty before applying the baseline migration. The baseline is not intended for an existing populated database.
 2. Apply the baseline migration using the repository's migration workflow.
-3. Apply subsequent versioned migrations in order, including `0002_idempotent_generation_reservations.sql` where applicable.
-4. Inspect the migration history, tables, indexes, and four reservation triggers.
-5. Re-run the repository's read-only preflight and integrity queries.
-6. Re-run the migration workflow only where the migration is explicitly designed to be repeatable; verify no duplicate schema objects or data changes occur.
+3. Apply subsequent versioned migrations in order: `0002_idempotent_generation_reservations.sql`, then the one-time `0003_email_verification_and_password_reset.sql` if email authentication is being enabled. Migration 0003 adds a column and must not be re-run; confirm the target schema does not already contain `email_verified_at` before applying it.
+4. Verify 0003 preserved existing accounts as verified and that a newly inserted account has `email_verified_at IS NULL` until verification.
+5. Inspect the migration history, tables, indexes, four reservation triggers, and `auth_action_tokens` indexes/foreign key.
+6. Re-run the repository's read-only preflight and integrity queries.
+7. Re-run only migrations explicitly designed to be repeatable (0001 and 0002); never rerun 0003. Verify no duplicate schema objects or data changes occur.
 
 **Pass criteria:** migration history is ordered and complete; required triggers/indexes exist; foreign-key and uniqueness checks pass; no unexpected data mutation occurs.
 
