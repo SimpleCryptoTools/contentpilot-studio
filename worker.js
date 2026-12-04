@@ -110,20 +110,25 @@ async function ensureAuthRateLimitTable(db) {
 async function sendAccountEmail(env, to, subject, text) {
   // Resend is optional until the owner configures a verified sender and secret.
   if (!env.RESEND_API_KEY || !env.EMAIL_FROM) return false;
-  const response = await fetch("https://api.resend.com/emails", {
-    method: "POST",
-    headers: {
-      "Authorization": "Bearer " + env.RESEND_API_KEY,
-      "Content-Type": "application/json"
-    },
-    body: JSON.stringify({ from: env.EMAIL_FROM, to: [to], subject, text })
-  });
-  if (!response.ok) {
-    // Do not log addresses, message bodies, provider responses, or tokens.
-    console.error("Transactional email provider returned status", response.status);
+  try {
+    const response = await fetch("https://api.resend.com/emails", {
+      method: "POST",
+      headers: {
+        "Authorization": "Bearer " + env.RESEND_API_KEY,
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify({ from: env.EMAIL_FROM, to: [to], subject, text })
+    });
+    if (!response.ok) {
+      // Do not log addresses, message bodies, provider responses, or tokens.
+      console.error("Transactional email provider returned status", response.status);
+      return false;
+    }
+    return true;
+  } catch (_) {
+    console.error("Transactional email delivery failed.");
     return false;
   }
-  return true;
 }
 
 async function createAccountActionToken(db, userId, purpose) {
