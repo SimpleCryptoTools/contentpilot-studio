@@ -25,5 +25,9 @@ jobs:
         run: npm install --no-save @playwright/test
       - name: Install Chromium
         run: npx playwright install --with-deps chromium
+      - name: Run read-only staging Worker smoke tests
+        env:
+          STAGING_WORKER_URL: https://contentpilot-staging.mohannahaddadi363.workers.dev/
+        run: node tests/staging/worker-smoke.cjs
       - name: Run browser tests
         run: npx playwright test
