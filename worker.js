@@ -4,11 +4,9 @@
  *   AI  -> Workers AI
  *   DB  -> D1 database (contentpilot-db)
  *
- * Expected D1 tables (already created by the user):
- *   users, sessions, wallets, orders, credit_ledger, usage_daily
- *
- * The auth_rate_limits table is created automatically on the first
- * register/login request.
+ * Expected D1 schema: apply migrations/0001_initial_schema.sql and
+ * migrations/0002_idempotent_generation_reservations.sql in order.
+ * The auth_rate_limits table is also created lazily for older databases.
  *
  * Security notes:
  * - Text/image generation requires a valid session.
@@ -108,6 +106,72 @@ async function ensureAuthRateLimitTable(db) {
   `).run();
 }
 
+
+async function sendAccountEmail(env, to, subject, text) {
+  // Resend is optional until the owner configures a verified sender and secret.
+  if (!env.RESEND_API_KEY || !env.EMAIL_FROM) return false;
+  try {
+    const response = await fetch("https://api.resend.com/emails", {
+      method: "POST",
+      headers: {
+        "Authorization": "Bearer " + env.RESEND_API_KEY,
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify({ from: env.EMAIL_FROM, to: [to], subject, text })
+    });
+    if (!response.ok) {
+      // Do not log addresses, message bodies, provider responses, or tokens.
+      console.error("Transactional email provider returned status", response.status);
+      return false;
+    }
+    return true;
+  } catch (_) {
+    console.error("Transactional email delivery failed.");
+    return false;
+  }
+}
+
+async function createAccountActionToken(db, userId, purpose) {
+  const token = randomHex(32);
+  const tokenHash = await sha256(token);
+  const now = Math.floor(Date.now() / 1000);
+  const ttl = purpose === "verify_email" ? 24 * 60 * 60 : 60 * 60;
+  await db.batch([
+    db.prepare("DELETE FROM auth_action_tokens WHERE user_id = ? AND purpose = ? AND consumed_at IS NULL")
+      .bind(userId, purpose),
+    db.prepare(`
+      INSERT INTO auth_action_tokens (token_hash, user_id, purpose, expires_at)
+      VALUES (?, ?, ?, ?)
+    `).bind(tokenHash, userId, purpose, now + ttl)
+  ]);
+  return token;
+}
+
+function accountActionUrl(env, parameter, token) {
+  const base = env.APP_URL || "https://simplecryptotools.github.io/contentpilot-studio/";
+  const url = new URL(base);
+  if (url.protocol !== "https:" || url.hostname !== "simplecryptotools.github.io") {
+    throw new Error("APP_URL must be the HTTPS ContentPilot application URL.");
+  }
+  url.searchParams.set(parameter, token);
+  return url.toString();
+}
+
+async function deliverAccountAction(env, email, purpose, token) {
+  try {
+    const isVerification = purpose === "verify_email";
+    const url = accountActionUrl(env, isVerification ? "verify_email" : "reset_password", token);
+    const subject = isVerification ? "Verify your ContentPilot email" : "Reset your ContentPilot password";
+    const text = isVerification
+      ? "Verify your ContentPilot email using this one-time link (expires in 24 hours):\n\n" + url + "\n\nIf you did not create this account, you can ignore this message."
+      : "Reset your ContentPilot password using this one-time link (expires in 1 hour):\n\n" + url + "\n\nIf you did not request this, you can ignore this message.";
+    return sendAccountEmail(env, email, subject, text);
+  } catch (_) {
+    console.error("Transactional email link could not be prepared.");
+    return false;
+  }
+}
+
 async function bumpRateLimit(db, rateKey, maxAttempts, windowSeconds) {
   const now = Math.floor(Date.now() / 1000);
   const resetBefore = now - windowSeconds;
@@ -205,78 +269,75 @@ async function authenticate(db, request) {
 
 async function reserveGeneration(db, userId) {
   const today = utcDateString();
+  const freeReservationId = crypto.randomUUID();
 
-  // Atomically reserve one of the three daily free generations.
-  const freeUse = await db.prepare(`
-    INSERT INTO usage_daily (user_id, action, usage_date, count)
-    VALUES (?, 'generation', ?, 1)
-    ON CONFLICT(user_id, action, usage_date)
-    DO UPDATE SET count = count + 1
-    WHERE usage_daily.count < ?
-    RETURNING count
-  `).bind(userId, today, FREE_DAILY_LIMIT).first();
+  // The INSERT and its trigger update usage_daily as one SQLite statement.
+  // A concurrent request cannot reserve beyond the free limit.
+  const freeReservation = await db.prepare(`
+    INSERT INTO generation_reservations
+      (id, user_id, source, usage_date, status)
+    SELECT ?, ?, 'free', ?, 'reserved'
+    WHERE COALESCE((
+      SELECT count FROM usage_daily
+      WHERE user_id = ? AND action = 'generation' AND usage_date = ?
+    ), 0) < ?
+    RETURNING id
+  `).bind(
+    freeReservationId, userId, today, userId, today, FREE_DAILY_LIMIT
+  ).first();
 
-  if (freeUse) {
-    return { type: "free", userId, date: today };
+  if (freeReservation) {
+    return { id: freeReservation.id, type: "free", userId, date: today };
   }
 
-  // After free uses are exhausted, atomically consume one purchased credit.
-  const walletUpdate = await db.prepare(`
-    UPDATE wallets
-    SET credits = credits - 1, updated_at = unixepoch()
-    WHERE user_id = ? AND credits > 0
-    RETURNING credits
-  `).bind(userId).first();
+  const creditReservationId = crypto.randomUUID();
+  // The guarded INSERT and its trigger debit the wallet + write the ledger
+  // atomically. No separate compensating update is needed on failure.
+  const creditReservation = await db.prepare(`
+    INSERT INTO generation_reservations
+      (id, user_id, source, usage_date, status)
+    SELECT ?, ?, 'credit', ?, 'reserved'
+    WHERE EXISTS (
+      SELECT 1 FROM wallets WHERE user_id = ? AND credits > 0
+    )
+    RETURNING id
+  `).bind(
+    creditReservationId, userId, today, userId
+  ).first();
 
-  if (!walletUpdate) {
-    throw httpError(
-      402,
-      "سهمیه رایگان امروز تمام شده و اعتبار خریداری‌شده‌ای نداری."
-    );
+  if (creditReservation) {
+    return { id: creditReservation.id, type: "credit", userId, date: today };
   }
 
-  try {
-    await db.prepare(`
-      INSERT INTO credit_ledger (user_id, order_id, credit_change, reason)
-      VALUES (?, NULL, -1, 'AI generation')
-    `).bind(userId).run();
-  } catch (error) {
-    await db.prepare(`
-      UPDATE wallets
-      SET credits = credits + 1, updated_at = unixepoch()
-      WHERE user_id = ?
-    `).bind(userId).run();
-    throw error;
-  }
+  throw httpError(
+    402,
+    "سهمیه رایگان امروز تمام شده و اعتبار خریداری‌شده‌ای نداری."
+  );
+}
 
-  return { type: "credit", userId };
+async function commitGeneration(db, reservation) {
+  if (!reservation?.id) throw new Error("Missing generation reservation ID.");
+  const result = await db.prepare(`
+    UPDATE generation_reservations
+    SET status = 'committed', updated_at = unixepoch()
+    WHERE id = ? AND user_id = ? AND status = 'reserved'
+  `).bind(reservation.id, reservation.userId).run();
+
+  if (Number(result?.meta?.changes || 0) !== 1) {
+    throw new Error("Generation reservation could not be committed.");
+  }
 }
 
 async function refundGeneration(db, reservation) {
-  if (!reservation) return;
+  if (!reservation?.id) return;
 
-  if (reservation.type === "free") {
-    await db.prepare(`
-      UPDATE usage_daily
-      SET count = CASE WHEN count > 0 THEN count - 1 ELSE 0 END
-      WHERE user_id = ? AND action = 'generation' AND usage_date = ?
-    `).bind(reservation.userId, reservation.date).run();
-    return;
-  }
-
-  if (reservation.type === "credit") {
-    await db.batch([
-      db.prepare(`
-        UPDATE wallets
-        SET credits = credits + 1, updated_at = unixepoch()
-        WHERE user_id = ?
-      `).bind(reservation.userId),
-      db.prepare(`
-        INSERT INTO credit_ledger (user_id, order_id, credit_change, reason)
-        VALUES (?, NULL, 1, 'AI generation refund')
-      `).bind(reservation.userId)
-    ]);
-  }
+  // The status transition is the idempotency key. Its trigger reverses the
+  // exact free/credit accounting once, in the same SQLite statement.
+  await db.prepare(`
+    UPDATE generation_reservations
+    SET status = 'refunded', updated_at = unixepoch()
+    WHERE id = ? AND user_id = ? AND status = 'reserved'
+  `).bind(reservation.id, reservation.userId).run();
 }
 
 async function getUsageSnapshot(db, userId) {
@@ -321,10 +382,10 @@ export default {
       );
     }
 
-    if (!env.DB || !env.AI) {
+    if (!env.DB) {
       return jsonResponse(
-        { error: "اتصال دیتابیس یا هوش مصنوعی تنظیم نشده است." },
-        500,
+        { error: "اتصال دیتابیس تنظیم نشده است." },
+        503,
         corsHeaders
       );
     }
@@ -333,7 +394,12 @@ export default {
     let userForRefund = null;
 
     try {
-      const body = await request.json();
+      let body;
+      try {
+        body = await request.json();
+      } catch (_) {
+        throw httpError(400, "بدنهٔ درخواست باید JSON معتبر باشد.");
+      }
       if (!body || typeof body !== "object" || Array.isArray(body)) {
         throw httpError(400, "اطلاعات ارسالی معتبر نیست.");
       }
@@ -361,13 +427,10 @@ export default {
           throw httpError(409, "این ایمیل قبلاً ثبت شده است. وارد حساب شو.");
         }
 
+
         const userId = crypto.randomUUID();
         const salt = randomHex(16);
         const hash = await derivePasswordHash(password, salt);
-        const accessToken = randomHex(32);
-        const tokenHash = await sha256(accessToken);
-        const now = Math.floor(Date.now() / 1000);
-        const expiresAt = now + SESSION_DAYS * 86400;
 
         try {
           await env.DB.batch([
@@ -375,13 +438,8 @@ export default {
               INSERT INTO users (id, email, password_hash, password_salt, status)
               VALUES (?, ?, ?, ?, 'active')
             `).bind(userId, email, hash, salt),
-            env.DB.prepare(`
-              INSERT INTO wallets (user_id, credits) VALUES (?, 0)
-            `).bind(userId),
-            env.DB.prepare(`
-              INSERT INTO sessions (token_hash, user_id, expires_at)
-              VALUES (?, ?, ?)
-            `).bind(tokenHash, userId, expiresAt)
+            env.DB.prepare("INSERT INTO wallets (user_id, credits) VALUES (?, 0)")
+              .bind(userId)
           ]);
         } catch (error) {
           if (String(error?.message || "").toLowerCase().includes("unique")) {
@@ -390,9 +448,139 @@ export default {
           throw error;
         }
 
-        const snapshot = await getAccountSnapshot(env.DB, userId, email);
+        const verificationToken = await createAccountActionToken(
+          env.DB, userId, "verify_email"
+        );
+        const delivered = await deliverAccountAction(
+          env, email, "verify_email", verificationToken
+        );
+        if (!delivered) {
+          throw httpError(
+            503,
+            "حساب ایجاد شد، اما ارسال ایمیل فعال نیست. پس از تنظیم سرویس ایمیل، درخواست ارسال دوباره بده."
+          );
+        }
+        return jsonResponse({
+          ok: true,
+          verificationRequired: true,
+          message: "برای فعال‌سازی حساب، پیوند تأیید را از ایمیل خود باز کن."
+        }, 202, corsHeaders);
+      }
+
+      // EMAIL VERIFICATION
+      if (action === "verify_email") {
+        const token = String(body.token || "");
+        if (!/^[a-f0-9]{64}$/i.test(token)) {
+          throw httpError(400, "پیوند تأیید معتبر نیست یا منقضی شده است.");
+        }
+        const now = Math.floor(Date.now() / 1000);
+        const tokenHash = await sha256(token);
+        const verified = await env.DB.prepare(`
+          UPDATE users
+          SET email_verified_at = ?
+          WHERE id = (
+            SELECT user_id FROM auth_action_tokens
+            WHERE token_hash = ? AND purpose = 'verify_email'
+              AND consumed_at IS NULL AND expires_at > ?
+          )
+          AND email_verified_at IS NULL
+          RETURNING id, email
+        `).bind(now, tokenHash, now).first();
+        if (!verified) {
+          throw httpError(400, "پیوند تأیید معتبر نیست یا منقضی شده است.");
+        }
+        const accessToken = randomHex(32);
+        const accessTokenHash = await sha256(accessToken);
+        await env.DB.batch([
+          env.DB.prepare("UPDATE auth_action_tokens SET consumed_at = ? WHERE token_hash = ? AND consumed_at IS NULL")
+            .bind(now, tokenHash),
+          env.DB.prepare("INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (?, ?, ?)")
+            .bind(accessTokenHash, verified.id, now + SESSION_DAYS * 86400)
+        ]);
+        const snapshot = await getAccountSnapshot(env.DB, verified.id, verified.email);
         snapshot.accessToken = accessToken;
-        return jsonResponse(snapshot, 201, corsHeaders);
+        return jsonResponse(snapshot, 200, corsHeaders);
+      }
+
+      // RESEND EMAIL VERIFICATION (generic response for unknown addresses)
+      if (action === "resend_verification") {
+        const email = String(body.email || "").trim().toLowerCase();
+        if (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+          throw httpError(400, "یک ایمیل معتبر وارد کن.");
+        }
+        await enforceAuthRateLimit(env.DB, request, email, "verify");
+        const user = await env.DB.prepare(`
+          SELECT id, email FROM users
+          WHERE email = ? COLLATE NOCASE AND email_verified_at IS NULL
+          LIMIT 1
+        `).bind(email).first();
+        if (user) {
+          const token = await createAccountActionToken(env.DB, user.id, "verify_email");
+          await deliverAccountAction(env, user.email, "verify_email", token);
+        }
+        return jsonResponse({ ok: true, message: "اگر حساب نیازمند تأیید باشد، ایمیل راهنما ارسال می‌شود." }, 202, corsHeaders);
+      }
+
+      // REQUEST PASSWORD RESET (always returns the same public response)
+      if (action === "request_password_reset") {
+        const email = String(body.email || "").trim().toLowerCase();
+        if (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+          throw httpError(400, "یک ایمیل معتبر وارد کن.");
+        }
+        await enforceAuthRateLimit(env.DB, request, email, "password_reset");
+        const user = await env.DB.prepare(
+          "SELECT id, email FROM users WHERE email = ? COLLATE NOCASE AND email_verified_at IS NOT NULL LIMIT 1"
+        ).bind(email).first();
+        if (user) {
+          const token = await createAccountActionToken(env.DB, user.id, "password_reset");
+          await deliverAccountAction(env, user.email, "password_reset", token);
+        }
+        return jsonResponse({
+          ok: true,
+          message: "اگر حساب تأییدشده‌ای با این ایمیل وجود داشته باشد، راهنمای بازیابی ارسال می‌شود."
+        }, 202, corsHeaders);
+      }
+
+      // RESET PASSWORD: token is single-use; all existing sessions are revoked.
+      if (action === "reset_password") {
+        const token = String(body.token || "");
+        const password = String(body.password || "");
+        if (!/^[a-f0-9]{64}$/i.test(token)) {
+          throw httpError(400, "پیوند بازیابی معتبر نیست یا منقضی شده است.");
+        }
+        if (password.length < 10 || password.length > 128) {
+          throw httpError(400, "رمز عبور باید بین ۱۰ تا ۱۲۸ نویسه باشد.");
+        }
+        const salt = randomHex(16);
+        const hash = await derivePasswordHash(password, salt);
+        const now = Math.floor(Date.now() / 1000);
+        const tokenHash = await sha256(token);
+        const results = await env.DB.batch([
+          env.DB.prepare(`
+            UPDATE auth_action_tokens SET consumed_at = ?
+            WHERE token_hash = ? AND purpose = 'password_reset'
+              AND consumed_at IS NULL AND expires_at > ?
+            RETURNING user_id
+          `).bind(now, tokenHash, now),
+          env.DB.prepare(`
+            UPDATE users SET password_hash = ?, password_salt = ?
+            WHERE id = (
+              SELECT user_id FROM auth_action_tokens
+              WHERE token_hash = ? AND purpose = 'password_reset' AND consumed_at = ?
+            )
+          `).bind(hash, salt, tokenHash, now),
+          env.DB.prepare(`
+            DELETE FROM sessions
+            WHERE user_id = (
+              SELECT user_id FROM auth_action_tokens
+              WHERE token_hash = ? AND purpose = 'password_reset' AND consumed_at = ?
+            )
+          `).bind(tokenHash, now)
+        ]);
+        if (Number(results?.[0]?.meta?.changes || 0) !== 1) {
+          throw httpError(400, "پیوند بازیابی معتبر نیست یا منقضی شده است.");
+        }
+        return jsonResponse({ ok: true, message: "رمز عبور تغییر کرد. دوباره وارد حساب شو." }, 200, corsHeaders);
       }
 
       // LOGIN
@@ -407,12 +595,15 @@ export default {
         await enforceAuthRateLimit(env.DB, request, email, "login");
 
         const user = await env.DB.prepare(`
-          SELECT id, email, password_hash, password_salt, status
+          SELECT id, email, password_hash, password_salt, status, email_verified_at
           FROM users WHERE email = ? COLLATE NOCASE LIMIT 1
         `).bind(email).first();
 
         if (!user || user.status !== "active") {
           throw httpError(401, "ایمیل یا رمز عبور اشتباه است.");
+        }
+        if (!user.email_verified_at) {
+          throw httpError(403, "ابتدا ایمیل خود را تأیید کن. در صورت نیاز، درخواست ارسال دوباره بده.");
         }
 
         const candidateHash = await derivePasswordHash(password, user.password_salt);
@@ -467,8 +658,13 @@ export default {
 
       // IMAGE GENERATION
       if (action === "image") {
+        if (!env.AI) throw httpError(503, "اتصال هوش مصنوعی تنظیم نشده است.");
         const prompt = String(body.prompt || body.topic || "").trim();
         const imageType = String(body.imageType || "post").trim();
+        const supportedImageTypes = ["post", "story", "product", "cover"];
+        if (!supportedImageTypes.includes(imageType)) {
+          throw httpError(400, "نوع تصویر پشتیبانی نمی‌شود.");
+        }
 
         if (!prompt) throw httpError(400, "توضیح تصویر را وارد کن.");
         if (prompt.length > 1400) {
@@ -503,6 +699,7 @@ Create only the visual image.
         }
 
         const usage = await getUsageSnapshot(env.DB, currentUser.id);
+        await commitGeneration(env.DB, reservation);
         reservation = null;
         return jsonResponse({
           imageData: "data:image/jpeg;base64," + imageResult.image,
@@ -516,8 +713,14 @@ Create only the visual image.
         throw httpError(400, "عملیات درخواستی شناخته نشد.");
       }
 
+      if (!env.AI) throw httpError(503, "اتصال هوش مصنوعی تنظیم نشده است.");
+
       const topic = String(body.topic || "").trim();
       const kind = String(body.kind || "social").trim();
+      const supportedKinds = ["social", "video", "product", "ideas", "caption", "hashtags", "story", "ad", "email", "blog", "seo", "reply", "repurpose"];
+      if (!supportedKinds.includes(kind)) {
+        throw httpError(400, "نوع محتوای درخواستی پشتیبانی نمی‌شود.");
+      }
       const outputLanguage = String(body.outputLanguage || body.language || "en").toLowerCase();
       const supportedLanguages = {
         en: "English", fa: "Persian", es: "Spanish", fr: "French",
@@ -578,6 +781,7 @@ Create only the visual image.
       if (!generatedText) throw new Error("AI returned an empty response.");
 
       const usage = await getUsageSnapshot(env.DB, currentUser.id);
+      await commitGeneration(env.DB, reservation);
       reservation = null;
       return jsonResponse({ text: generatedText, usage }, 200, corsHeaders);
 
@@ -593,11 +797,9 @@ Create only the visual image.
       }
 
       const status = Number(error?.status) || 500;
-      const message = status === 401 || status === 402 || status === 409 || status === 429
+      const message = status === 400 || status === 401 || status === 402 || status === 403 || status === 409 || status === 429 || status === 503
         ? error.message
-        : status === 400
-          ? error.message
-          : "تولید محتوا انجام نشد. اتصال هوش مصنوعی یا دیتابیس را بررسی کن.";
+        : "تولید محتوا انجام نشد. اتصال هوش مصنوعی یا دیتابیس را بررسی کن.";
 
       return jsonResponse({ error: message }, status, corsHeaders);
     }

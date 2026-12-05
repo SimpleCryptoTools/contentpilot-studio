@@ -1,23 +1,26 @@
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync, unlinkSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 
 const html = readFileSync("index.html", "utf8");
 const worker = readFileSync("worker.js", "utf8");
 
 function checkJavaScript(source, label) {
-  const result = spawnSync(process.execPath, ["--check"], {
-    input: source,
+  const tempFile = ".quality-syntax-check.mjs";
+  writeFileSync(tempFile, source);
+  const result = spawnSync(process.execPath, ["--check", tempFile], {
     encoding: "utf8"
   });
+  unlinkSync(tempFile);
   if (result.status !== 0) {
     process.stderr.write(result.stderr || result.stdout || "");
     throw new Error(label + " syntax check failed");
   }
-  process.stdout.write("PASS " + label + " syntax\n");
+  process.stdout.write("PASS " + label + " syntax\\n");
 }
 
-const inlineScripts = [...html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/gi)]
-  .map(match => match[1])
+const inlineScripts = [...html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi)]
+  .filter(match => !/application\/ld\+json/i.test(match[1]))
+  .map(match => match[2])
   .filter(source => source.trim());
 
 if (inlineScripts.length === 0) throw new Error("No inline application script found");
