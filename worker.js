@@ -108,7 +108,29 @@ async function ensureAuthRateLimitTable(db) {
 
 
 async function sendAccountEmail(env, to, subject, text) {
-  // Resend is optional until the owner configures a verified sender and secret.
+  // Prefer Cloudflare Email Service when the native binding is configured.
+  // The staging binding is restricted to the verified QA recipient.
+  if (env.EMAIL && typeof env.EMAIL.send === "function") {
+    try {
+      const result = await env.EMAIL.send({
+        from: {
+          email: env.EMAIL_FROM || "hello@mail.contentpilot.ir",
+          name: "ContentPilot"
+        },
+        to,
+        subject,
+        text
+      });
+      return Boolean(result && result.messageId);
+    } catch (error) {
+      // Do not log addresses, message bodies, provider responses, or tokens.
+      const code = error && typeof error.code === "string" ? error.code : "unknown";
+      console.error("Cloudflare transactional email failed:", code);
+      return false;
+    }
+  }
+
+  // Keep the existing Resend integration as a backwards-compatible fallback.
   if (!env.RESEND_API_KEY || !env.EMAIL_FROM) return false;
   try {
     const response = await fetch("https://api.resend.com/emails", {
@@ -120,7 +142,6 @@ async function sendAccountEmail(env, to, subject, text) {
       body: JSON.stringify({ from: env.EMAIL_FROM, to: [to], subject, text })
     });
     if (!response.ok) {
-      // Do not log addresses, message bodies, provider responses, or tokens.
       console.error("Transactional email provider returned status", response.status);
       return false;
     }
