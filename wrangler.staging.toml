@@ -15,4 +15,4 @@ database_id = "dbfdf373-6087-4ec2-9a16-c078a160786e"
 # Staging-only email binding: sends only to the owner's verified Gmail address.
 [[send_email]]
 name = "EMAIL"
-destination_address = "mohannahaddadi363@gmail.com"
+allowed_destination_addresses = ["mohannahaddadi363@gmail.com"]
