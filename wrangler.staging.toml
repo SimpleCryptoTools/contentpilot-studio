@@ -1,0 +1,18 @@
+name = "contentpilot-staging"
+main = "worker.js"
+compatibility_date = "2026-11-15"
+account_id = "b78206be70cab2e8e3c42de666e6d3e7"
+workers_dev = true
+
+[ai]
+binding = "AI"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "contentpilot-staging"
+database_id = "dbfdf373-6087-4ec2-9a16-c078a160786e"
+
+# Staging-only email binding: sends only to the owner's verified Gmail address.
+[[send_email]]
+name = "EMAIL"
+destination_address = "mohannahaddadi363@gmail.com"
