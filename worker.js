@@ -113,10 +113,7 @@ async function sendAccountEmail(env, to, subject, text) {
   if (env.EMAIL && typeof env.EMAIL.send === "function") {
     try {
       const result = await env.EMAIL.send({
-        from: {
-          email: env.EMAIL_FROM || "hello@mail.contentpilot.ir",
-          name: "ContentPilot"
-        },
+        from: env.EMAIL_FROM || "ContentPilot <hello@mail.contentpilot.ir>",
         to,
         subject,
         text
