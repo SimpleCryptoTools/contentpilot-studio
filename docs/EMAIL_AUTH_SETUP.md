@@ -20,21 +20,36 @@ Existing users are marked verified during this migration so current accounts are
 
 ## Email provider
 
-The Worker uses the Resend HTTP API. Configure these Worker environment values in the Cloudflare dashboard:
+The Worker prefers the native Cloudflare Email Service binding `EMAIL`. The existing Resend integration remains as a backwards-compatible fallback.
 
-- Secret: `RESEND_API_KEY`
-- Variable: `EMAIL_FROM` (a sender address verified with Resend)
-- Optional variable: `APP_URL` (must be the HTTPS GitHub Pages app URL)
+The isolated staging configuration is `wrangler.staging.toml`:
 
-Do not put the API key in Git, HTML, or browser code. Email sending stays inactive until the owner configures these values. No credentials are required in this PR or in chat.
+- Worker: `contentpilot-staging`
+- D1: `contentpilot-staging` (never the production database)
+- Email binding: `EMAIL`
+- Allowed staging recipient: the owner's verified `mohannahaddadi363@gmail.com`
+- Default sender: `ContentPilot <hello@mail.contentpilot.ir>`
+
+The sender subdomain `mail.contentpilot.ir` is onboarded separately for outbound sending. The inbound forwarding alias `hello@contentpilot.ir` is a separate Email Routing feature; it forwards incoming messages and is not itself a mailbox or the outbound sender identity.
+
+To deploy the staging configuration after explicit approval, use:
+
+```sh
+npx wrangler deploy --config wrangler.staging.toml
+```
+
+The staging binding is intentionally restricted to the verified Gmail destination. Do not copy this restriction or staging database configuration into production without a separate production release review.
+
+For Resend fallback only, configure the Worker secret `RESEND_API_KEY` and variable `EMAIL_FROM`. Never put API keys in Git, HTML, browser code, or chat. Optional `APP_URL` must be the HTTPS GitHub Pages app URL.
 
 ## Release checks
 
-1. Apply migration 0003 to an isolated non-production D1 database after backup.
-2. Configure a staging Worker with a Resend test/verified sender.
-3. Verify new registration does not issue a session before email verification.
-4. Verify valid, expired, malformed, and replayed verification tokens.
-5. Verify reset requests return the same public response for known and unknown addresses.
-6. Verify reset tokens are single-use, expire after one hour, and revoke all sessions.
-7. Verify provider errors do not leak tokens, addresses, or provider response bodies to logs.
-8. Keep email delivery disabled on production until the owner approves sender/domain and privacy notice.
+1. Apply migration 0003 only to an isolated non-production D1 database after backup.
+2. Confirm the staging Worker has the staging D1, AI, and restricted `EMAIL` bindings.
+3. Send a staging verification email to the verified Gmail destination and confirm it arrives.
+4. Verify new registration does not issue a session before email verification.
+5. Verify valid, expired, malformed, and replayed verification tokens.
+6. Verify reset requests return the same public response for known and unknown addresses.
+7. Verify reset tokens are single-use, expire after one hour, and revoke all sessions.
+8. Verify provider errors do not leak tokens, addresses, or provider response bodies to logs.
+9. Keep production Worker, D1, DNS, and email delivery unchanged until the owner separately approves a production release.
