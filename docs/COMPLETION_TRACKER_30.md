@@ -68,3 +68,25 @@ This tracker separates repository implementation, live environment evidence, and
 - Completed repository/verification items: 17
 - Remaining items: 13
 - Of the remaining 13, 8 require staging/environment work and 5 require domain, policy, operational-owner, or release decisions.
+
+---
+
+## Verification addendum — 2026-12-26
+
+The sections above preserve the earlier 2026-12-04 snapshot and its Cloudflare findings. The following later repository/CI evidence supersedes only the statements it explicitly addresses; it does not establish that staging data migrations, AI generation, email delivery, or production release are complete.
+
+- A staging Worker configuration now exists in `wrangler.staging.toml`, with a distinct D1 binding named `contentpilot-staging` and a staging email destination allowlist restricted to the owner's verified address.
+- The staging Worker endpoint is exercised by the repository's read-only smoke workflow. This confirms the endpoint responds with the expected HTTP behavior; it does not prove that all bindings are operational or that the staging D1 schema is migrated.
+- GitHub Actions run [Quality checks #188](https://github.com/SimpleCryptoTools/contentpilot-studio/actions/runs/52022318161) completed successfully. Static quality checks, Worker HTTP smoke tests, and local SQLite migration smoke tests passed.
+- GitHub Actions run [Validate ContentPilot #314](https://github.com/SimpleCryptoTools/contentpilot-studio/actions/runs/52022318188) completed successfully. Frontend and Worker JavaScript validation passed.
+- GitHub Actions run [Browser tests #10](https://github.com/SimpleCryptoTools/contentpilot-studio/actions/runs/52022318201) completed successfully. Chromium installation, five read-only staging Worker HTTP checks, and the current Playwright browser tests passed.
+- Current Playwright tests are limited to checking language control visibility, account form visibility, and horizontal overflow in desktop Chromium and iPhone 13 emulation. They do not perform real registration, verification/reset email delivery, authenticated AI generation, or full end-to-end account workflows.
+- The five staging HTTP checks cover GET rejection, OPTIONS preflight, malformed JSON, invalid JSON shape, and unauthenticated access to the `me` action. They do not mutate account data.
+- The workflow runs were initiated from a separate quality branch. No production Worker deployment, production D1 migration, payment activation, DNS change, or merge to `main` was performed.
+
+### Updated interpretation of remaining items
+
+- Item 18 is **partially evidenced** by the staging Worker configuration and reachable endpoint, but isolation and actual staging D1 binding/schema operation still require direct non-production verification.
+- Items 20–25 remain open: migrations 0001–0003 have not been proven applied to staging; backup/restore, AI model calls, real email delivery, live accounting/concurrency tests, broader mobile QA, and edge-header/CSP checks remain outstanding.
+- The 2026-12-04 Cloudflare account-list findings are historical and should not be treated as a fresh account inventory. No new Cloudflare account inventory or configuration change was performed as part of this verification.
+- The production release gates above remain unchanged.
