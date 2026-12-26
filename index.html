@@ -719,6 +719,12 @@
       font-size: 11px;
     }
 
+    .footer-guides { margin-top: 8px; display: flex; justify-content: center; gap: 18px; flex-wrap: wrap; }
+    .footer-guides a { color: #c5bcff; text-decoration: underline; text-underline-offset: 3px; }
+    .footer-guides [lang="fa"] { display: none; }
+    html[lang="fa"] .footer-guides [lang="en"] { display: none; }
+    html[lang="fa"] .footer-guides [lang="fa"] { display: inline; }
+
     .toast {
       position: fixed;
       bottom: 22px;
@@ -1254,6 +1260,10 @@
   <div class="container" data-i18n="footerText">
     ContentPilot Studio · دستیار هوشمند تولید محتوا · نسخه اولیه
   </div>
+  <nav class="container footer-guides" aria-label="Guides">
+    <a lang="en" href="instagram-content-calendar-guide.html">Instagram content calendar guide</a>
+    <a lang="fa" href="instagram-content-calendar-guide-fa.html">راهنمای تقویم محتوای اینستاگرام</a>
+  </nav>
 </footer>
 
 <div class="toast" id="toast" role="status"></div>
